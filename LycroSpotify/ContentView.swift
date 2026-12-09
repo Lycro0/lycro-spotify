@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var m: AppModel
@@ -179,6 +180,7 @@ struct CombineSheet: View {
 
 struct SettingsView: View {
     @EnvironmentObject var m: AppModel
+    @State private var pickHistory = false
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -192,6 +194,23 @@ struct SettingsView: View {
                         TextField("Client ID", text: $m.clientId).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .padding(10).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                         Text("Redirect URI: \(SpotifyAPI.redirect)").font(.caption).foregroundStyle(m.theme.sub).textSelection(.enabled)
+                    }
+                    Card {
+                        Text("Listening history").font(.headline)
+                        if let h = m.enrich.history {
+                            Text("\(h.totalPlays) plays of \(h.tracks) songs, \(HistoryIndex.day(h.first)) → \(HistoryIndex.day(h.last)). Imported \(HistoryIndex.day(Int(h.importedAt.timeIntervalSince1970)))")
+                                .font(.footnote).foregroundStyle(m.theme.sub)
+                            HStack {
+                                Button { pickHistory = true } label: { GlassLabel(title: "Replace", icon: "square.and.arrow.down") }
+                                Button(role: .destructive) { m.removeHistory() } label: { GlassLabel(title: "Remove", icon: "trash") }
+                            }
+                        } else {
+                            Text("Import your Spotify data export (.zip) to sort playlists by what you listened to first, last or most.")
+                                .font(.footnote).foregroundStyle(m.theme.sub)
+                            Button { pickHistory = true } label: { GlassLabel(title: "Import Spotify data (.zip)", icon: "square.and.arrow.down") }
+                        }
+                        Text("Request it at spotify.com/account/privacy → “Extended streaming history”. It's processed on this device: only the first/last play, play count and time per song are kept (plays under 30 s are ignored). IP addresses and device info are discarded.")
+                            .font(.caption).foregroundStyle(m.theme.sub)
                     }
                     Card {
                         Toggle("Haptics", isOn: $m.haptics)
@@ -208,6 +227,9 @@ struct SettingsView: View {
                 }.padding(16)
             }
             .navigationTitle("Settings")
+            .fileImporter(isPresented: $pickHistory, allowedContentTypes: [.zip, .json], allowsMultipleSelection: true) { r in
+                if case .success(let urls) = r { m.importHistory(urls) }
+            }
         }
     }
 }

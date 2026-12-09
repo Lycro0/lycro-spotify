@@ -37,6 +37,7 @@ struct Enrichment {
     var af: [String: AF] = [:]          // by track id
     var pop: [String: Int] = [:]        // by track id
     var genres: [String: [String]] = [:] // by artist id
+    var history: HistoryIndex? = nil     // from the user's Spotify data export
 }
 
 struct PlaylistInfo: Identifiable, Hashable {
@@ -53,12 +54,16 @@ struct PlaylistInfo: Identifiable, Hashable {
 }
 
 enum SortKey: String, CaseIterable, Identifiable {
-    case dateAdded, releaseDate, title, artist, album, duration, popularity, tempo, energy, danceability
+    case dateAdded, firstListened, lastListened, playCount, timeListened, releaseDate, title, artist, album, duration, popularity, tempo, energy, danceability
     case valence, acousticness, instrumentalness, speechiness, liveness, loudness, key, genre, explicit
     var id: String { rawValue }
     var title: String {
         switch self {
         case .dateAdded: return "Date added"
+        case .firstListened: return "First listened (my history)"
+        case .lastListened: return "Last listened (my history)"
+        case .playCount: return "Play count (my history)"
+        case .timeListened: return "Time listened (my history)"
         case .releaseDate: return "Release date"
         case .title: return "Track name"
         case .artist: return "Artist"
@@ -80,6 +85,7 @@ enum SortKey: String, CaseIterable, Identifiable {
         }
     }
     var isText: Bool { [.dateAdded, .releaseDate, .title, .artist, .album, .genre].contains(self) }
+    var needsHistory: Bool { [.firstListened, .lastListened, .playCount, .timeListened].contains(self) }
     var needsFeatures: Bool { [.tempo, .energy, .danceability, .valence, .acousticness, .instrumentalness, .speechiness, .liveness, .loudness, .key].contains(self) }
 }
 

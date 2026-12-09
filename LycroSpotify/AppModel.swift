@@ -38,6 +38,7 @@ extension Array {
         privatePlaylists = d.object(forKey: "privatePlaylists") as? Bool ?? true
         if let e = d.data(forKey: "accent"), let c = try? JSONDecoder().decode(RGB.self, from: e) { accent = c } else { accent = AppTheme.fallback }
         api.clientId = clientId
+        loadHistory()
         if api.tokens != nil {
             signedIn = true
             Task { await bootstrap() }
@@ -76,7 +77,45 @@ extension Array {
             catch { if (error as? URLError)?.code != .cancelled && (error as NSError).code != 1 { errorText = error.localizedDescription } }
         }
     }
-    func signOut() { api.tokens = nil; signedIn = false; playlists = []; enrich = Enrichment() }
+    func signOut() {
+        api.tokens = nil; signedIn = false; playlists = []
+        let h = enrich.history
+        enrich = Enrichment(); enrich.history = h
+    }
+
+    // MARK: listening history (Spotify data export)
+    private var historyURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("history.json")
+    }
+    func loadHistory() {
+        let url = historyURL
+        Task {
+            let idx: HistoryIndex? = await Task.detached(priority: .utility) { () -> HistoryIndex? in
+                guard let d = try? Data(contentsOf: url), let s = try? JSONDecoder().decode(StoredHistory.self, from: d) else { return nil }
+                return HistoryIndex.make(uris: s.uris, keys: s.keys, nums: s.nums, plays: s.plays, imported: Date(timeIntervalSince1970: s.importedAt))
+            }.value
+            if let idx { self.enrich.history = idx }
+        }
+    }
+    func importHistory(_ urls: [URL]) {
+        let target = historyURL
+        run("Reading your listening history…") {
+            let result = try await Task.detached(priority: .userInitiated) { () throws -> HistoryIndex in
+                let r = try HistoryImporter.build(urls: urls)
+                try JSONEncoder().encode(r.1).write(to: target, options: .atomic)
+                return r.0
+            }.value
+            self.enrich.history = result
+            return "Imported \(result.totalPlays) plays of \(result.tracks) songs"
+        }
+    }
+    func removeHistory() {
+        enrich.history = nil
+        try? FileManager.default.removeItem(at: historyURL)
+        say("Listening history removed")
+    }
 
     func bootstrap() async {
         do {

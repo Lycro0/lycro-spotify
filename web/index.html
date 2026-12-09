@@ -231,6 +231,73 @@ async function recommend(seeds, size=30, targets={}){
   return (j.content||[]).map(o=>({id:sid(o.href),title:o.trackTitle,artist:(o.artists||[]).map(a=>a.name).join(', ')})).filter(r=>r.id);
 }
 
+
+// ====== Listening history (Spotify data export) ======
+// ==HIST-START==
+const H = {idx:null};
+function epochOf(s){ const m=/^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?/.exec(s||''); return m?Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0))/1000:null; }
+async function zipEntries(buf){
+  const dv=new DataView(buf), n=dv.byteLength; let i=n-22; const lo=Math.max(0,n-22-65535);
+  while(i>=lo && dv.getUint32(i,true)!==0x06054b50) i--;
+  if(i<lo) throw new Error("That file isn't a valid zip.");
+  const count=dv.getUint16(i+10,true); let p=dv.getUint32(i+16,true); const out=[], dec=new TextDecoder();
+  for(let k=0;k<count;k++){ if(dv.getUint32(p,true)!==0x02014b50) break;
+    const method=dv.getUint16(p+10,true), comp=dv.getUint32(p+20,true), size=dv.getUint32(p+24,true), nl=dv.getUint16(p+28,true), el=dv.getUint16(p+30,true), cl=dv.getUint16(p+32,true), off=dv.getUint32(p+42,true);
+    out.push({name:dec.decode(new Uint8Array(buf,p+46,nl)),method,comp,size,off}); p+=46+nl+el+cl; }
+  return out;
+}
+async function zipRead(buf,e){
+  const dv=new DataView(buf), start=e.off+30+dv.getUint16(e.off+26,true)+dv.getUint16(e.off+28,true), raw=new Uint8Array(buf,start,e.comp);
+  if(e.method===0) return new TextDecoder().decode(raw);
+  if(e.method!==8) throw new Error('Unsupported zip compression');
+  return await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+}
+// Keeps only plays of 30 s or more; IPs, devices and countries are never kept.
+async function buildHistory(files, onp){
+  const acc=new Map(); let total=0, nfiles=0;
+  const feed=text=>{ for(const p of JSON.parse(text)){
+    const ms=p.ms_played ?? p.msPlayed ?? 0; if(ms<30000) continue;
+    const name=p.master_metadata_track_name ?? p.trackName; if(!name) continue;
+    const artist=p.master_metadata_album_artist_name ?? p.artistName ?? '', t=epochOf(p.ts||p.endTime); if(t==null) continue;
+    const uri=p.spotify_track_uri||'', id=uri||('n:'+name.toLowerCase()+'|'+artist.toLowerCase()); let a=acc.get(id);
+    if(a){ if(t<a.first)a.first=t; if(t>a.last)a.last=t; a.plays++; a.ms+=ms; } else acc.set(id,{uri,key:normTitle(name)+'|'+normTitle(artist),first:t,last:t,plays:1,ms});
+    total++; } };
+  for(const f of files){
+    if(/\.zip$/i.test(f.name)){ const buf=await f.arrayBuffer();
+      for(const e of await zipEntries(buf)){ const base=e.name.split('/').pop(); if(!/\.json$/i.test(base)||!base.includes('Streaming')||base.includes('Video')) continue; feed(await zipRead(buf,e)); nfiles++; onp&&onp(nfiles); } }
+    else { feed(await f.text()); nfiles++; onp&&onp(nfiles); } }
+  if(!nfiles||!acc.size) throw new Error("No listening history found. Use Spotify's “Extended streaming history” export (Account → Privacy → Download your data).");
+  const rows=[...acc.values()];
+  return {v:1,importedAt:Date.now()/1000,plays:total,uris:rows.map(r=>r.uri),keys:rows.map(r=>r.key),nums:rows.flatMap(r=>[r.first,r.last,r.plays,r.ms])};
+}
+function makeHistory(s){
+  const h={byUri:new Map(),byName:new Map(),plays:s.plays,tracks:s.uris.length,first:Infinity,last:0,imported:s.importedAt,ver:Math.random()};
+  for(let i=0;i<s.uris.length;i++){ const st={first:s.nums[i*4],last:s.nums[i*4+1],plays:s.nums[i*4+2],ms:s.nums[i*4+3]};
+    if(s.uris[i]) h.byUri.set(s.uris[i],st);
+    const o=h.byName.get(s.keys[i]); if(o){ o.first=Math.min(o.first,st.first); o.last=Math.max(o.last,st.last); o.plays+=st.plays; o.ms+=st.ms; } else h.byName.set(s.keys[i],{...st});
+    h.first=Math.min(h.first,st.first); h.last=Math.max(h.last,st.last); }
+  if(!s.uris.length) h.first=0; return h;
+}
+// exact track first, then the same song under another release (title + artist)
+function histStat(t){
+  const h=H.idx; if(!h) return null; if(t._hv===h.ver) return t._h;
+  const u=h.byUri.get(t.uri), n=h.byName.get(normTitle(t.name)+'|'+normTitle(t.artists[0]||''));
+  const r=u&&n?{first:Math.min(u.first,n.first),last:Math.max(u.last,n.last),plays:Math.max(u.plays,n.plays),ms:Math.max(u.ms,n.ms)}:(u||n||null);
+  t._hv=h.ver; t._h=r; return r;
+}
+// ==HIST-END==
+const dayStr = e => new Date(e*1000).toISOString().slice(0,10);
+const durStr = ms => { const m=Math.floor(ms/60000); return m>=60?Math.floor(m/60)+'h '+m%60+'m':m+'m'; };
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('lycro',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv'); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error);});
+const kv=async(mode,k,v)=>{ const db=await idb(); return new Promise((res,rej)=>{ const st=db.transaction('kv',mode==='get'?'readonly':'readwrite').objectStore('kv'); const q=mode==='get'?st.get(k):mode==='set'?st.put(v,k):st.delete(k); q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error); }); };
+function pickHistory(){ const i=document.createElement('input'); i.type='file'; i.multiple=true; i.accept='.zip,.json'; i.onchange=()=>{ if(i.files.length) importHistory([...i.files]); }; i.click(); }
+function importHistory(files){
+  task('Reading your listening history…', async()=>{ const s=await buildHistory(files,n=>busy('Reading file '+n+'…')); await kv('set','history',s); H.idx=makeHistory(s); render(); return `Imported ${s.plays.toLocaleString()} plays of ${s.uris.length.toLocaleString()} songs`; });
+}
+function histPrompt(){
+  modal('Import your Spotify data',`<p>To sort by what you listened to first, import your Spotify data export (the <b>.zip</b> from “Extended streaming history”). Request it at spotify.com/account/privacy.</p><p class="muted">It's read in this browser only. Per song we keep the first/last play, play count and time (plays under 30 s ignored). IP addresses and device info are discarded.</p><div class="row"><button class="btn pri" id="ih">Choose .zip file</button></div>`,m=>{ $('#ih',m).onclick=()=>{closeModal();pickHistory();}; });
+}
+
 // ====== Tools ======
 const af = t => S.E.af[t.tid];
 const genresOf = t => [...new Set(t.artistIds.flatMap(a=>S.E.genres[a]||[]))];
@@ -241,13 +308,14 @@ function mood(f){
   if(f.energy>=.75) return MOODS[1]; if(f.valence>=.6&&f.energy>=.45) return MOODS[0]; if(f.instrumentalness>=.5) return MOODS[7]; if(f.acousticness>=.5&&f.valence>=.4) return MOODS[4]; return MOODS[3];
 }
 const SORTS = {
-  addedAt:['Date added',t=>t.addedAt||null,1], releaseDate:['Release date',t=>t.releaseDate||null,1], title:['Track name',t=>t.name.toLowerCase(),1],
+  addedAt:['Date added',t=>t.addedAt||null,1], firstListened:['First listened (my history)',t=>histStat(t)?.first??null,0], lastListened:['Last listened (my history)',t=>histStat(t)?.last??null,0], playCount:['Play count (my history)',t=>histStat(t)?.plays??null,0], timeListened:['Time listened (my history)',t=>histStat(t)?.ms??null,0], releaseDate:['Release date',t=>t.releaseDate||null,1], title:['Track name',t=>t.name.toLowerCase(),1],
   artist:['Artist',t=>(t.artists[0]||'').toLowerCase(),1], album:['Album',t=>t.album.toLowerCase(),1], genre:['Genre',t=>genresOf(t)[0]||null,1],
   dur:['Length',t=>t.dur,0], popularity:['Popularity',t=>S.E.pop[t.tid]??null,0], tempo:['Tempo (BPM)',t=>af(t)?.tempo??null,0], energy:['Energy',t=>af(t)?.energy??null,0],
   danceability:['Danceability',t=>af(t)?.danceability??null,0], valence:['Mood (valence)',t=>af(t)?.valence??null,0], acousticness:['Acousticness',t=>af(t)?.acousticness??null,0],
   instrumentalness:['Instrumentalness',t=>af(t)?.instrumentalness??null,0], speechiness:['Speechiness',t=>af(t)?.speechiness??null,0], liveness:['Liveness',t=>af(t)?.liveness??null,0],
   loudness:['Loudness',t=>af(t)?.loudness??null,0], key:['Key',t=>{const f=af(t); return f&&f.key>=0?f.key*2+(1-f.mode):null},0], explicit:['Explicit',t=>t.explicit?1:0,0]
 };
+const NEEDSH = new Set(['firstListened','lastListened','playCount','timeListened']);
 const NEEDS = new Set(['popularity','tempo','energy','danceability','valence','acousticness','instrumentalness','speechiness','liveness','loudness','key']);
 function sortTracks(list, levels){
   const idx=list.map((t,i)=>[t,i]);
@@ -292,8 +360,8 @@ function targetsFor(text){ const t=text.toLowerCase(), r={}, has=w=>w.some(x=>t.
   return r; }
 function csv(list){
   const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
-  const rows=[['Track','Artists','Album','Release date','Added at','Duration (ms)','Explicit','Popularity','Genres','Tempo','Key','Energy','Danceability','Valence','Acousticness','Instrumentalness','Speechiness','Liveness','Loudness','Mood','URI'].join(',')];
-  for(const t of list){ const f=af(t); rows.push([q(t.name),q(t.artists.join(', ')),q(t.album),t.releaseDate,t.addedAt,t.dur,t.explicit?'yes':'no',S.E.pop[t.tid]??'',q(genresOf(t).join('; ')),f?f.tempo.toFixed(1):'',f?keyName(f):'',f?f.energy:'',f?f.danceability:'',f?f.valence:'',f?f.acousticness:'',f?f.instrumentalness:'',f?f.speechiness:'',f?f.liveness:'',f?f.loudness:'',f?q(mood(f)):'',t.uri].join(',')); }
+  const rows=[['Track','Artists','Album','Release date','Added at','Duration (ms)','Explicit','Popularity','Genres','Tempo','Key','Energy','Danceability','Valence','Acousticness','Instrumentalness','Speechiness','Liveness','Loudness','Mood','First listened','Last listened','Plays','URI'].join(',')];
+  for(const t of list){ const f=af(t); rows.push([q(t.name),q(t.artists.join(', ')),q(t.album),t.releaseDate,t.addedAt,t.dur,t.explicit?'yes':'no',S.E.pop[t.tid]??'',q(genresOf(t).join('; ')),f?f.tempo.toFixed(1):'',f?keyName(f):'',f?f.energy:'',f?f.danceability:'',f?f.valence:'',f?f.acousticness:'',f?f.instrumentalness:'',f?f.speechiness:'',f?f.liveness:'',f?f.loudness:'',f?q(mood(f)):'',histStat(t)?dayStr(histStat(t).first):'',histStat(t)?dayStr(histStat(t).last):'',histStat(t)?histStat(t).plays:'',t.uri].join(',')); }
   return rows.join('\n');
 }
 function download(name, text, type='text/csv'){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([text],{type})); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); }
@@ -353,7 +421,7 @@ function viewPlaylist(root){
   </div>
   <div class="bar" style="background:rgba(255,255,255,.03)"><span class="muted">${S.work.length} songs · ${Math.round(S.work.reduce((s,t)=>s+t.dur,0)/60000)} min${canModify()?'':' · read-only (save as new)'}</span><span class="grow"></span>
     ${dirty()?`${canModify()?'<button class="btn pri" data-a="update">Update playlist</button>':''}<button class="btn pri" data-a="savenew">Save as new</button><button class="btn" data-a="reset">Reset</button>`:'<span class="muted">Drag rows to reorder by hand · click a column to sort</span>'}</div>
-  <div class="scroll"><table><thead><tr><th></th><th data-k="title">Title</th><th data-k="artist">Artist</th><th data-k="album">Album</th><th data-k="addedAt">Added</th><th data-k="releaseDate">Released</th><th data-k="dur">Length</th><th data-k="popularity">Pop.</th><th data-k="tempo">BPM</th><th data-k="key">Key</th><th data-k="energy">Energy</th><th data-k="danceability">Dance</th><th data-k="valence">Mood</th><th data-k="genre">Genre</th></tr></thead><tbody id="tb"></tbody></table></div>`;
+  <div class="scroll"><table><thead><tr><th></th><th data-k="title">Title</th><th data-k="artist">Artist</th><th data-k="album">Album</th><th data-k="addedAt">Added</th><th data-k="firstListened">First heard</th><th data-k="playCount">Plays</th><th data-k="releaseDate">Released</th><th data-k="dur">Length</th><th data-k="popularity">Pop.</th><th data-k="tempo">BPM</th><th data-k="key">Key</th><th data-k="energy">Energy</th><th data-k="danceability">Dance</th><th data-k="valence">Mood</th><th data-k="genre">Genre</th></tr></thead><tbody id="tb"></tbody></table></div>`;
   root.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>action(b.dataset.a));
   root.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{ const k=th.dataset.k; const asc=!(S.levels.length===1&&S.levels[0].key===k&&S.levels[0].asc); S.levels=[{key:k,asc}]; applySort(); });
   $('#tq').oninput=e=>{S.q=e.target.value;drawRows();}; drawRows();
@@ -361,9 +429,9 @@ function viewPlaylist(root){
 function drawRows(){
   const q=S.q.toLowerCase(), tb=$('#tb'); if(!tb) return;
   const list=S.q?S.work.filter(t=>t.name.toLowerCase().includes(q)||t.artists.join(' ').toLowerCase().includes(q)||t.album.toLowerCase().includes(q)):S.work;
-  tb.innerHTML=list.map((t,i)=>{ const f=af(t), g=genresOf(t)[0]; return `<tr draggable="${S.q?'false':'true'}" data-u="${t.uid}"><td><input type="checkbox" ${S.sel.has(t.uid)?'checked':''}></td>
+  tb.innerHTML=list.map((t,i)=>{ const f=af(t), g=genresOf(t)[0], hs=histStat(t); return `<tr draggable="${S.q?'false':'true'}" data-u="${t.uid}"><td><input type="checkbox" ${S.sel.has(t.uid)?'checked':''}></td>
    <td class="t">${t.img?`<img src="${esc(t.img)}" loading="lazy">`:''}<span>${t.explicit?'🅴 ':''}${t.tid&&!t.local?`<a href="https://open.spotify.com/track/${t.tid}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${esc(t.name)}</a>`:esc(t.name)}</span></td>
-   <td>${esc(t.artists.join(', '))}</td><td>${esc(t.album)}</td><td>${esc(t.addedAt.slice(0,10))}</td><td>${esc(t.releaseDate)}</td><td>${Math.floor(t.dur/60000)}:${String(Math.floor(t.dur/1000)%60).padStart(2,'0')}</td>
+   <td>${esc(t.artists.join(', '))}</td><td>${esc(t.album)}</td><td>${esc(t.addedAt.slice(0,10))}</td><td>${hs?dayStr(hs.first):(H.idx?'never':'–')}</td><td>${hs?hs.plays:(H.idx?'0':'–')}</td><td>${esc(t.releaseDate)}</td><td>${Math.floor(t.dur/60000)}:${String(Math.floor(t.dur/1000)%60).padStart(2,'0')}</td>
    <td>${S.E.pop[t.tid]??'–'}</td><td>${f?Math.round(f.tempo):'–'}</td><td>${f?keyName(f):'–'}</td><td>${pct(f?.energy)}</td><td>${pct(f?.danceability)}</td><td>${pct(f?.valence)}</td><td>${esc(g||'–')}</td></tr>`; }).join('');
   let dragged=null;
   tb.querySelectorAll('tr').forEach(tr=>{
@@ -373,6 +441,7 @@ function drawRows(){
   });
 }
 async function applySort(){
+  if(S.levels.some(l=>NEEDSH.has(l.key)) && !H.idx){ histPrompt(); return; }
   await task('Sorting…', async()=>{ if(S.levels.some(l=>NEEDS.has(l.key)||l.key==='genre')) await enrich(S.work); S.lastKey=S.levels[0].key; S.work=sortTracks(S.work,S.levels); render(); });
 }
 function nameDialog(def, cb){ modal('Playlist name',`<input class="in" id="nm" value="${esc(def)}"><div class="row"><button class="btn pri" id="ok">Save</button></div>`,m=>{ $('#nm',m).focus(); $('#ok',m).onclick=()=>{ const v=$('#nm',m).value.trim(); if(v){closeModal();cb(v);} }; }); }
@@ -391,11 +460,15 @@ function action(a){
 function sortModal(){
   const opts=k=>Object.entries(SORTS).map(([v,[l]])=>`<option value="${v}" ${v===k?'selected':''}>${l}</option>`).join('');
   const draw=()=>S.levels.map((l,i)=>`<div class="row"><select class="in" data-i="${i}" data-f="key">${opts(l.key)}</select><select class="in" data-i="${i}" data-f="asc"><option value="1" ${l.asc?'selected':''}>A → Z / low → high</option><option value="0" ${l.asc?'':'selected'}>Z → A / high → low</option></select></div>`).join('');
-  modal('Sort',`<div id="lv">${draw()}</div><div class="row"><button class="btn" id="add">+ Tie-breaker</button><button class="btn" id="rm">− Remove</button></div><p class="muted">BPM, energy, key, popularity and genre are fetched on demand. Sorting is a preview until you press Update or Save as new.</p><div class="row"><button class="btn pri" id="go">Sort</button></div>`,m=>{
+  modal('Sort',`<div class="card"><h3>Sort by what I heard first</h3>${H.idx?`<p class="muted">Uses your Spotify data: ${H.idx.plays.toLocaleString()} plays of ${H.idx.tracks.toLocaleString()} songs (${dayStr(H.idx.first)} → ${dayStr(H.idx.last)}). Songs you never played go last.</p><div class="row"><button class="btn pri" id="oh">Oldest listens first</button><button class="btn" id="nh">Newest</button></div>`:`<p class="muted">Import your Spotify data export (.zip) to sort by when you first listened.</p><div class="row"><button class="btn pri" id="ih">Import Spotify data</button></div>`}</div><div id="lv">${draw()}</div><div class="row"><button class="btn" id="add">+ Tie-breaker</button><button class="btn" id="rm">− Remove</button></div><p class="muted">BPM, energy, key, popularity and genre are fetched on demand. Sorting is a preview until you press Update or Save as new.</p><div class="row"><button class="btn pri" id="go">Sort</button></div>`,m=>{
     const bind=()=>m.querySelectorAll('select[data-i]').forEach(s=>s.onchange=()=>{ const l=S.levels[s.dataset.i]; if(s.dataset.f==='key') l.key=s.value; else l.asc=s.value==='1'; });
     bind(); $('#add',m).onclick=()=>{ if(S.levels.length<4){S.levels.push({key:'title',asc:true}); $('#lv',m).innerHTML=draw(); bind();} };
     $('#rm',m).onclick=()=>{ if(S.levels.length>1){S.levels.pop(); $('#lv',m).innerHTML=draw(); bind();} };
-    $('#go',m).onclick=()=>{ closeModal(); applySort(); }; });
+    $('#go',m).onclick=()=>{ closeModal(); applySort(); };
+    const oh=$('#oh',m), nh=$('#nh',m), ih=$('#ih',m);
+    if(oh) oh.onclick=()=>{ S.levels=[{key:'firstListened',asc:true}]; closeModal(); applySort(); };
+    if(nh) nh.onclick=()=>{ S.levels=[{key:'firstListened',asc:false}]; closeModal(); applySort(); };
+    if(ih) ih.onclick=()=>{ closeModal(); pickHistory(); }; });
 }
 function dedupeModal(){
   modal('Find duplicates',`<div class="row"><select class="in" id="dm"><option value="1">Same song (remasters, versions)</option><option value="0">Exact same track</option></select></div><div id="dr"></div>`,m=>{
@@ -487,8 +560,10 @@ function viewCombine(root){
 function viewSettings(root){
   root.innerHTML=`<div class="pad"><div class="card"><h3>Account</h3><p>Signed in as <b>${esc(S.me.display_name||S.me.id)}</b></p><button class="btn" id="lo">Sign out</button></div>
    <div class="card"><h3>Spotify app</h3><input class="in" id="cid" value="${esc(S.cid)}" spellcheck="false"><p class="muted">Redirect URI: <code>${esc(REDIRECT)}</code></p></div>
+   <div class="card"><h3>Listening history</h3>${H.idx?`<p>${H.idx.plays.toLocaleString()} plays of ${H.idx.tracks.toLocaleString()} songs, ${dayStr(H.idx.first)} → ${dayStr(H.idx.last)}</p><div class="row"><button class="btn" id="hr">Replace</button><button class="btn" id="hd">Remove</button></div>`:`<p class="muted">Import your Spotify data export (.zip) to sort playlists by what you listened to first, last or most.</p><div class="row"><button class="btn pri" id="hr">Import Spotify data (.zip)</button></div>`}<p class="muted">Request it at spotify.com/account/privacy → “Extended streaming history”. Processed in this browser only; only first/last play, play count and time per song are kept (plays under 30 s ignored). IP addresses and device info are discarded.</p></div>
    <div class="card"><h3>Preferences</h3><label class="row"><input type="checkbox" id="pv" ${S.settings.private?'checked':''}> Create new playlists as private</label><label class="row"><input type="checkbox" id="rd" ${S.settings.reduce?'checked':''}> Reduce effects (no colour fade)</label></div>
    <div class="card"><h3>About</h3><p class="muted">Free and open source. Audio features and popularity come from ReccoBeats because Spotify closed those endpoints to new apps; some tracks have no data and sort last. Get the iPhone app from <a href="https://github.com/Lycro0/lycro-spotify/releases/latest" target="_blank" rel="noopener">GitHub releases</a>.</p></div></div>`;
+  $('#hr',root).onclick=pickHistory; const hd=$('#hd',root); if(hd) hd.onclick=async()=>{ await kv('del','history'); H.idx=null; toast('Listening history removed'); render(); };
   $('#lo',root).onclick=logout; $('#cid',root).onchange=e=>{S.cid=e.target.value.trim();ls.set('cid',S.cid);};
   $('#pv',root).onchange=e=>{S.settings.private=e.target.checked;ls.set('settings',S.settings);};
   $('#rd',root).onchange=e=>{S.settings.reduce=e.target.checked;ls.set('settings',S.settings);document.body.classList.toggle('reduce',e.target.checked);};
@@ -496,6 +571,7 @@ function viewSettings(root){
 
 // ====== Boot ======
 (async function(){
+  try{ const hs=await kv('get','history'); if(hs) H.idx=makeHistory(hs); }catch{}
   await handleRedirect();
   if(S.tok){ try{ await loadMe(); await loadPlaylists(); }catch(e){ toast('⚠️ '+e.message); if(/401/.test(e.message)) logout(); } }
   render();

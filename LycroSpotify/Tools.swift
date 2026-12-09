@@ -9,6 +9,10 @@ enum Tools {
 
     // MARK: sorting
     static func sort(_ tracks: [Track], levels: [SortLevel], e: Enrichment) -> [Track] {
+        var hs: [UUID: PlayStat] = [:]
+        if levels.contains(where: { $0.key.needsHistory }), let h = e.history {
+            for t in tracks { if let s = h.stat(for: t) { hs[t.id] = s } }
+        }
         func text(_ t: Track, _ k: SortKey) -> String? {
             switch k {
             case .dateAdded: return t.addedAt.isEmpty ? nil : t.addedAt
@@ -23,6 +27,10 @@ enum Tools {
         func num(_ t: Track, _ k: SortKey) -> Double? {
             let f = e.af[t.tid]
             switch k {
+            case .firstListened: return hs[t.id].map { Double($0.first) }
+            case .lastListened: return hs[t.id].map { Double($0.last) }
+            case .playCount: return hs[t.id].map { Double($0.plays) }
+            case .timeListened: return hs[t.id].map { Double($0.ms) }
             case .duration: return Double(t.durationMs)
             case .popularity: return e.pop[t.tid].map(Double.init)
             case .explicit: return t.explicit ? 1 : 0
@@ -216,9 +224,10 @@ enum Tools {
     // MARK: CSV
     static func csv(_ tracks: [Track], e: Enrichment) -> String {
         func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-        var rows = ["Track,Artists,Album,Release date,Added at,Duration (ms),Explicit,Popularity,Genres,Tempo,Key,Energy,Danceability,Valence,Acousticness,Instrumentalness,Speechiness,Liveness,Loudness,Mood,URI"]
+        var rows = ["Track,Artists,Album,Release date,Added at,Duration (ms),Explicit,Popularity,Genres,Tempo,Key,Energy,Danceability,Valence,Acousticness,Instrumentalness,Speechiness,Liveness,Loudness,Mood,First listened,Last listened,Plays,URI"]
         for t in tracks {
             let f = e.af[t.tid]
+            let hs = e.history?.stat(for: t)
             let g = Set(t.artistIds.flatMap { e.genres[$0] ?? [] }).sorted().joined(separator: "; ")
             let cols: [String] = [
                 q(t.name), q(t.artistLine), q(t.album), t.releaseDate, t.addedAt, String(t.durationMs), t.explicit ? "yes" : "no",
@@ -228,7 +237,8 @@ enum Tools {
                 f.map { String(format: "%.3f", $0.valence) } ?? "", f.map { String(format: "%.3f", $0.acousticness) } ?? "",
                 f.map { String(format: "%.3f", $0.instrumentalness) } ?? "", f.map { String(format: "%.3f", $0.speechiness) } ?? "",
                 f.map { String(format: "%.3f", $0.liveness) } ?? "", f.map { String(format: "%.1f", $0.loudness) } ?? "",
-                f.map { q(Mood.of($0).rawValue) } ?? "", t.uri
+                f.map { q(Mood.of($0).rawValue) } ?? "",
+                hs.map { HistoryIndex.day($0.first) } ?? "", hs.map { HistoryIndex.day($0.last) } ?? "", hs.map { String($0.plays) } ?? "", t.uri
             ]
             rows.append(cols.joined(separator: ","))
         }

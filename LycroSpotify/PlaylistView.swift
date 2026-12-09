@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum ToolSheet: String, Identifiable { case sort, dedupe, shuffle, filter, analyze, split, similar; var id: String { rawValue } }
 
@@ -137,6 +138,10 @@ struct PlaylistView: View {
         func pct(_ v: Double?) -> String { v.map { "\(Int(($0 * 100).rounded()))%" } ?? "–" }
         switch lastKey {
         case .dateAdded: return String(t.addedAt.prefix(10))
+        case .firstListened: return m.enrich.history?.stat(for: t).map { HistoryIndex.day($0.first) } ?? "never"
+        case .lastListened: return m.enrich.history?.stat(for: t).map { HistoryIndex.day($0.last) } ?? "never"
+        case .playCount: return m.enrich.history?.stat(for: t).map { "\($0.plays)×" } ?? "never"
+        case .timeListened: return m.enrich.history?.stat(for: t).map { HistoryIndex.duration($0.ms) } ?? "never"
         case .releaseDate: return t.releaseDate
         case .popularity: return m.enrich.pop[t.tid].map { "\($0)" } ?? "–"
         case .tempo: return f.map { "\(Int($0.tempo.rounded())) BPM" } ?? "–"
@@ -168,6 +173,10 @@ struct PlaylistView: View {
 
     func applySort() {
         let lv = levels
+        if lv.contains(where: { $0.key.needsHistory }) && m.enrich.history == nil {
+            m.errorText = "Import your Spotify data first (Settings → Listening history, or from the Sort screen)."
+            return
+        }
         lastKey = lv.first?.key ?? .title
         m.run("Sorting…") {
             await m.enrichTracks(working)
@@ -237,8 +246,27 @@ struct SortSheet: View {
     @Environment(\.dismiss) var dismiss
     @Binding var levels: [SortLevel]
     var apply: () -> Void
+    @State private var picking = false
     var body: some View {
         SheetFrame(title: "Sort") {
+            Card {
+                Text("Sort by what I heard first").font(.headline)
+                if let h = m.enrich.history {
+                    Text("Uses your Spotify data: \(h.totalPlays) plays of \(h.tracks) songs (\(HistoryIndex.day(h.first)) → \(HistoryIndex.day(h.last))). Songs you never played go last.")
+                        .font(.footnote).foregroundStyle(m.theme.sub)
+                    HStack {
+                        Button { levels = [SortLevel(key: .firstListened, ascending: true)]; apply(); dismiss() } label: { GlassLabel(title: "Oldest listens first", icon: "clock.arrow.circlepath") }
+                        Button { levels = [SortLevel(key: .firstListened, ascending: false)]; apply(); dismiss() } label: { GlassLabel(title: "Newest", icon: "clock") }
+                    }
+                } else {
+                    Text("Import your Spotify data export (the .zip from Spotify's “Extended streaming history”) to sort by when you first listened. It's read on this device and only per-song totals are kept.")
+                        .font(.footnote).foregroundStyle(m.theme.sub)
+                    Button { picking = true } label: { GlassLabel(title: "Import Spotify data (.zip)", icon: "square.and.arrow.down") }
+                }
+            }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.zip, .json], allowsMultipleSelection: true) { r in
+                if case .success(let urls) = r { m.importHistory(urls) }
+            }
             ForEach($levels) { $lv in
                 Card {
                     HStack {

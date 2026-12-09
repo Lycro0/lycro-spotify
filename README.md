@@ -14,6 +14,7 @@ Everything the popular playlist-tool sites offer, in one place:
 | Filter | text, decade, genre, mood (8), key, BPM / energy / danceability / valence ranges, explicit/clean |
 | Organise | split into playlists by decade, key, genre, mood, artist; merge, common songs, difference, copy |
 | Analyse | genre / decade / mood / artist breakdown, averages, length, explicit % |
+| My listening history | import your Spotify data export (.zip) and sort any playlist by what you heard **first**, last, most, or longest; processed on-device, only per-song totals kept |
 | Export | CSV with all audio features |
 | Discover | mood playlists from a text prompt, daily discover, similar songs |
 | Stats | top songs, artists, genres (4 weeks / 6 months / all time), recently played |
