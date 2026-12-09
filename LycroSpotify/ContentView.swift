@@ -208,6 +208,10 @@ struct SettingsView: View {
                                 .font(.footnote).foregroundStyle(m.theme.sub)
                             Button { DocPicker.shared.present { urls in m.importHistory(urls) } } label: { GlassLabel(title: "Import Spotify data (.zip)", icon: "square.and.arrow.down") }
                         }
+                        if !m.importLog.isEmpty {
+                            Text(m.importLog).font(.caption2.monospaced()).foregroundStyle(m.theme.sub).textSelection(.enabled)
+                            Button { m.importLog = "" } label: { Text("Clear log").font(.caption.weight(.semibold)) }
+                        }
                         Text("Request it at spotify.com/account/privacy → “Extended streaming history”. It's processed on this device: only the first/last play, play count and time per song are kept (plays under 30 s are ignored). IP addresses and device info are discarded.")
                             .font(.caption).foregroundStyle(m.theme.sub)
                     }
@@ -218,6 +222,7 @@ struct SettingsView: View {
                     }
                     Card {
                         Text("About").font(.headline)
+                        Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))").font(.caption).foregroundStyle(m.theme.sub)
                         Text("Audio features (BPM, energy, key…) and popularity come from the free ReccoBeats API because Spotify closed those endpoints to new apps. A few tracks may have no data and sort last.")
                             .font(.footnote).foregroundStyle(m.theme.sub)
                         Link("Web version: lycro.net/spotify", destination: URL(string: "https://lycro.net/spotify")!)

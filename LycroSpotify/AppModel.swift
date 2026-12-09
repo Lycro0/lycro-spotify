@@ -27,6 +27,7 @@ extension Array {
     @Published var progress: Double?
     @Published var toast: String?
     @Published var errorText: String?
+    @Published var importLog = ""
     @Published var accent: RGB { didSet { if let e = try? JSONEncoder().encode(accent) { d.set(e, forKey: "accent") } } }
 
     var theme: AppTheme { AppTheme(accent) }
@@ -38,6 +39,7 @@ extension Array {
         privatePlaylists = d.object(forKey: "privatePlaylists") as? Bool ?? true
         if let e = d.data(forKey: "accent"), let c = try? JSONDecoder().decode(RGB.self, from: e) { accent = c } else { accent = AppTheme.fallback }
         api.clientId = clientId
+        DocPicker.shared.onLog = { [weak self] s in self?.log(s) }
         loadHistory()
         if api.tokens != nil {
             signedIn = true
@@ -99,14 +101,23 @@ extension Array {
             if let idx { self.enrich.history = idx }
         }
     }
+    func log(_ s: String) { importLog += (importLog.isEmpty ? "" : "\n") + s }
     func importHistory(_ urls: [URL]) {
         let target = historyURL
+        log("Importing…")
         run("Reading your listening history…") {
-            let result = try await Task.detached(priority: .userInitiated) { () throws -> HistoryIndex in
-                let r = try HistoryImporter.build(urls: urls)
-                try JSONEncoder().encode(r.1).write(to: target, options: .atomic)
-                return r.0
-            }.value
+            let result: HistoryIndex
+            do {
+                result = try await Task.detached(priority: .userInitiated) { () throws -> HistoryIndex in
+                    let r = try HistoryImporter.build(urls: urls, log: { s in Task { @MainActor in self.log(s) } })
+                    try JSONEncoder().encode(r.1).write(to: target, options: .atomic)
+                    return r.0
+                }.value
+            } catch {
+                self.log("Error: \(error.localizedDescription)")
+                throw error
+            }
+            self.log("Done: \(result.totalPlays) plays, \(result.tracks) songs")
             self.enrich.history = result
             return "Imported \(result.totalPlays) plays of \(result.tracks) songs"
         }

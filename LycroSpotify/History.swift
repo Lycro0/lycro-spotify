@@ -107,7 +107,7 @@ enum HistoryImporter {
 
     /// Reads zip / json files, keeps only plays of 30 s or more, and aggregates per song.
     /// IP addresses, devices and countries in the export are never read into the result.
-    static func build(urls: [URL]) throws -> (HistoryIndex, StoredHistory) {
+    static func build(urls: [URL], log: (String) -> Void = { _ in }) throws -> (HistoryIndex, StoredHistory) {
         var acc: [String: Acc] = [:]
         var total = 0
         var files = 0
@@ -139,12 +139,16 @@ enum HistoryImporter {
             let ok = u.startAccessingSecurityScopedResource()
             defer { if ok { u.stopAccessingSecurityScopedResource() } }
             let d = try Data(contentsOf: u, options: .alwaysMapped)
+            log("Opened \(u.lastPathComponent) (\(d.count / 1_000_000) MB)")
             if u.pathExtension.lowercased() == "zip" {
-                for e in try Zip.entries(d) {
+                let all = try Zip.entries(d)
+                log("Zip has \(all.count) entries")
+                for e in all {
                     let base = (e.name as NSString).lastPathComponent
                     guard base.hasSuffix(".json"), base.contains("Streaming"), !base.contains("Video") else { continue }
                     try feed(try Zip.extract(d, e))
                     files += 1
+                    log("Read \(base) (\(total) plays so far)")
                 }
             } else {
                 try feed(d)

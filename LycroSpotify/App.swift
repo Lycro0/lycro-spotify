@@ -14,6 +14,7 @@ struct LycroSpotifyApp: App {
                 }
             }
             .preferredColorScheme(.dark)
+            .onOpenURL { url in if url.isFileURL { model.importHistory([url]) } }
         }
     }
 }
