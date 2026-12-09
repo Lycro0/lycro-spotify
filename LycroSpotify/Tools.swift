@@ -35,7 +35,9 @@ enum Tools {
             case .speechiness: return f?.speechiness
             case .liveness: return f?.liveness
             case .loudness: return f?.loudness
-            case .key: return f.map { $0.key < 0 ? nil : Double($0.key * 2 + (1 - $0.mode)) } ?? nil
+            case .key:
+                guard let f = f, f.key >= 0 else { return nil }
+                return Double(f.key * 2 + (1 - f.mode))
             default: return nil
             }
         }

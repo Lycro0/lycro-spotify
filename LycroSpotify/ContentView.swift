@@ -95,7 +95,7 @@ struct LibraryView: View {
             .navigationTitle("Library")
             .searchable(text: $query)
             .navigationDestination(for: PlaylistInfo.self) { PlaylistView(playlist: $0) }
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { combine = true } label: { Image(systemName: "rectangle.stack.badge.plus") } } }
+            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button { combine = true } label: { Image(systemName: "rectangle.stack.badge.plus") } } }
             .sheet(isPresented: $combine) { CombineSheet() }
             .scrollContentBackground(.hidden)
         }
@@ -144,8 +144,8 @@ struct CombineSheet: View {
             }
             .navigationTitle("Combine playlists").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) { Button("Create") { create() }.disabled(picked.count < (op == .copy ? 1 : 2)) }
+                ToolbarItem(placement: .navigationBarLeading) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .navigationBarTrailing) { Button("Create") { create() }.disabled(picked.count < (op == .copy ? 1 : 2)) }
             }
         }
     }

@@ -22,7 +22,8 @@ struct GlassLabel: View {
 }
 
 struct Card<Content: View>: View {
-    @ViewBuilder var content: Content
+    let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View { VStack(alignment: .leading, spacing: 10) { content }.padding(14).frame(maxWidth: .infinity, alignment: .leading).glass(20) }
 }
 
@@ -117,7 +118,7 @@ struct SaveRecsBar: View {
                 TextField("Name", text: $name)
                 Button("Save") {
                     m.run("Creating playlist…") {
-                        let j = try await m.api.send("POST", "/me/playlists", body: ["name": name, "public": !m.privatePlaylists, "description": "Made with Lycro Spotify"])
+                        let j = try await m.api.send("POST", "/me/playlists", body: ["name": name, "public": !m.privatePlaylists, "description": "Made with Lycro Spotify"] as [String: Any])
                         guard let id = j["id"] as? String else { return nil }
                         try await m.addUris(id, recs.map { "spotify:track:\($0.id)" })
                         await m.refreshPlaylists()

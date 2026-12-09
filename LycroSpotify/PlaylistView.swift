@@ -43,7 +43,7 @@ struct PlaylistView: View {
         }
         .navigationTitle(playlist.name).navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { moreMenu } }
+        .toolbar { ToolbarItem(placement: .navigationBarTrailing) { moreMenu } }
         .task { await load() }
         .sheet(item: $sheet) { s in
             Group {
@@ -215,7 +215,8 @@ struct PlaylistView: View {
 // MARK: - Sheets
 struct SheetFrame<Content: View>: View {
     let title: String
-    @ViewBuilder var content: Content
+    let content: Content
+    init(title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var m: AppModel
     var body: some View {
@@ -226,7 +227,7 @@ struct SheetFrame<Content: View>: View {
             }
             .foregroundStyle(m.theme.text)
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Done") { dismiss() } } }
         }
     }
 }

@@ -9,7 +9,7 @@ struct AppTheme {
     init(_ c: RGB) {
         let ui = UIColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        ui.getHue(&h, &s, &b, &a)
+        ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         let sat = Double(max(0.3, min(s, 0.9)))
         accent = Color(hue: Double(h), saturation: sat, brightness: Double(max(0.8, min(b + 0.15, 1))))
         bg = Color(hue: Double(h), saturation: min(sat, 0.65), brightness: 0.22)

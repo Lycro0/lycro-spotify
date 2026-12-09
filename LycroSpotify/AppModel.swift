@@ -144,7 +144,7 @@ extension Array {
 
     // MARK: writing
     func createPlaylist(name: String, desc: String = "Made with Lycro Spotify", tracks: [Track]) async throws -> String {
-        let j = try await api.send("POST", "/me/playlists", body: ["name": name, "public": !privatePlaylists, "description": desc])
+        let j = try await api.send("POST", "/me/playlists", body: ["name": name, "public": !privatePlaylists, "description": desc] as [String: Any])
         guard let id = j["id"] as? String else { throw APIError(status: 0, body: "Playlist was not created") }
         try await addUris(id, tracks.filter { !$0.isLocal }.map { $0.uri })
         return id
