@@ -24,7 +24,7 @@ Download `LycroSpotify.ipa` from the [latest release](https://github.com/Lycro0/
 ## First-run setup (iOS and web)
 Spotify only lets each developer-mode app serve a handful of users, so you bring your own app key:
 1. Create an app at <https://developer.spotify.com/dashboard> (tick **Web API**).
-2. Add Redirect URIs: `https://lycro.net/spotify/callback/` (iOS) and `https://lycro.net/spotify/` (web).
+2. Add Redirect URIs: `https://www.lycro.net/spotify/callback/` (iOS) and `https://www.lycro.net/spotify/` (web).
 3. Paste the **Client ID** into the app/website. Other people must be added under *User Management* of that Spotify app.
 
 ## Known limits (Spotify's 2026 API rules)

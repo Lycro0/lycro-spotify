@@ -22,7 +22,7 @@ final class WebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextPr
 }
 
 final class SpotifyAPI {
-    static let redirect = "https://lycro.net/spotify/callback/"
+    static let redirect = "https://www.lycro.net/spotify/callback/"
     static let scopes = "playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read user-library-modify user-top-read user-read-recently-played"
 
     var clientId = ""
