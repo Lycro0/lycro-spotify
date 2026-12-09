@@ -246,7 +246,6 @@ struct SortSheet: View {
     @Environment(\.dismiss) var dismiss
     @Binding var levels: [SortLevel]
     var apply: () -> Void
-    @State private var picking = false
     var body: some View {
         SheetFrame(title: "Sort") {
             Card {
@@ -261,11 +260,8 @@ struct SortSheet: View {
                 } else {
                     Text("Import your Spotify data export (the .zip from Spotify's “Extended streaming history”) to sort by when you first listened. It's read on this device and only per-song totals are kept.")
                         .font(.footnote).foregroundStyle(m.theme.sub)
-                    Button { picking = true } label: { GlassLabel(title: "Import Spotify data (.zip)", icon: "square.and.arrow.down") }
+                    Button { DocPicker.shared.present { urls in m.importHistory(urls); dismiss() } } label: { GlassLabel(title: "Import Spotify data (.zip)", icon: "square.and.arrow.down") }
                 }
-            }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.zip, .json], allowsMultipleSelection: true) { r in
-                if case .success(let urls) = r { m.importHistory(urls) }
             }
             ForEach($levels) { $lv in
                 Card {
