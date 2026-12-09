@@ -1,0 +1,37 @@
+name: Build IPA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate icon
+        run: swift scripts/make_icon.swift LycroSpotify/Assets.xcassets/AppIcon.appiconset/icon.png
+      - name: Generate project
+        run: xcodegen generate
+      - name: Archive (unsigned)
+        run: |
+          xcodebuild archive \
+            -project LycroSpotify.xcodeproj -scheme LycroSpotify \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath build/LycroSpotify.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/LycroSpotify.xcarchive/Products/Applications/LycroSpotify.app Payload/
+          zip -qry LycroSpotify.ipa Payload
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest LycroSpotify.ipa --title "Latest build" \
+            --notes "Unsigned IPA for FlareStore / AltStore / Sideloadly. Built from ${GITHUB_SHA::7}." --latest

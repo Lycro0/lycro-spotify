@@ -1,0 +1,186 @@
+import SwiftUI
+import UIKit
+
+extension Array {
+    func chunks(_ n: Int) -> [[Element]] {
+        stride(from: 0, to: count, by: n).map { Array(self[$0..<Swift.min($0 + n, count)]) }
+    }
+}
+
+@MainActor final class AppModel: ObservableObject {
+    let api = SpotifyAPI()
+    private let d = UserDefaults.standard
+
+    // settings
+    @Published var clientId: String { didSet { d.set(clientId, forKey: "clientId"); api.clientId = clientId } }
+    @Published var haptics: Bool { didSet { d.set(haptics, forKey: "haptics") } }
+    @Published var reduceEffects: Bool { didSet { d.set(reduceEffects, forKey: "reduceEffects") } }
+    @Published var privatePlaylists: Bool { didSet { d.set(privatePlaylists, forKey: "privatePlaylists") } }
+
+    // state
+    @Published var signedIn = false
+    @Published var meId = ""
+    @Published var meName = ""
+    @Published var playlists: [PlaylistInfo] = []
+    @Published var enrich = Enrichment()
+    @Published var busy: String?
+    @Published var progress: Double?
+    @Published var toast: String?
+    @Published var errorText: String?
+    @Published var accent: RGB { didSet { if let e = try? JSONEncoder().encode(accent) { d.set(e, forKey: "accent") } } }
+
+    var theme: AppTheme { AppTheme(accent) }
+
+    init() {
+        clientId = d.string(forKey: "clientId") ?? ""
+        haptics = d.object(forKey: "haptics") as? Bool ?? true
+        reduceEffects = d.bool(forKey: "reduceEffects")
+        privatePlaylists = d.object(forKey: "privatePlaylists") as? Bool ?? true
+        if let e = d.data(forKey: "accent"), let c = try? JSONDecoder().decode(RGB.self, from: e) { accent = c } else { accent = AppTheme.fallback }
+        api.clientId = clientId
+        if api.tokens != nil {
+            signedIn = true
+            Task { await bootstrap() }
+        }
+    }
+
+    // MARK: helpers
+    func buzz(_ ok: Bool = true) {
+        guard haptics else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .error)
+    }
+    func say(_ s: String) {
+        toast = s
+        Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if toast == s { toast = nil } }
+    }
+    /// Runs long work with a busy overlay, reporting success/failure.
+    func run(_ title: String, _ work: @escaping () async throws -> String?) {
+        Task {
+            busy = title; progress = nil
+            do { if let msg = try await work() { say(msg) }; buzz(true) }
+            catch { errorText = error.localizedDescription; buzz(false) }
+            busy = nil; progress = nil
+        }
+    }
+    func setAccent(from urlString: String?) {
+        guard let s = urlString, let u = URL(string: s) else { return }
+        Task { if let c = await CoverColor.dominant(url: u) { accent = c } }
+    }
+
+    // MARK: auth
+    func signIn() {
+        guard !clientId.trimmingCharacters(in: .whitespaces).isEmpty else { errorText = "Paste your Spotify Client ID first."; return }
+        clientId = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do { try await api.signIn(); signedIn = true; await bootstrap() }
+            catch { if (error as? URLError)?.code != .cancelled && (error as NSError).code != 1 { errorText = error.localizedDescription } }
+        }
+    }
+    func signOut() { api.tokens = nil; signedIn = false; playlists = []; enrich = Enrichment() }
+
+    func bootstrap() async {
+        do {
+            let me = try await api.send("GET", "/me")
+            meId = (me["id"] as? String) ?? ""; meName = (me["display_name"] as? String) ?? meId
+            await refreshPlaylists()
+        } catch { errorText = error.localizedDescription }
+    }
+
+    // MARK: playlists
+    func refreshPlaylists() async {
+        do {
+            let rows = try await api.pageAll("/me/playlists")
+            var list: [PlaylistInfo] = rows.compactMap { p in
+                guard let id = p["id"] as? String else { return nil }
+                let owner = p["owner"] as? [String: Any]
+                let cnt = (p["items"] as? [String: Any])?["total"] as? Int ?? (p["tracks"] as? [String: Any])?["total"] as? Int ?? 0
+                let imgs = p["images"] as? [[String: Any]]
+                let collab = (p["collaborative"] as? Bool) ?? false
+                let ownerId = (owner?["id"] as? String) ?? ""
+                return PlaylistInfo(id: id, name: (p["name"] as? String) ?? "Playlist", image: (imgs?.last?["url"] as? String) ?? (imgs?.first?["url"] as? String),
+                                    total: cnt, ownerId: ownerId, ownerName: (owner?["display_name"] as? String) ?? ownerId,
+                                    snapshot: (p["snapshot_id"] as? String) ?? "", isLiked: false, collaborative: collab,
+                                    readable: ownerId == meId || collab)
+            }
+            let liked = try? await api.send("GET", "/me/tracks", query: ["limit": "1"])
+            list.insert(PlaylistInfo(id: "liked", name: "Liked Songs", image: nil, total: (liked?["total"] as? Int) ?? 0, ownerId: meId,
+                                     ownerName: meName, snapshot: "", isLiked: true), at: 0)
+            playlists = list
+        } catch { errorText = error.localizedDescription }
+    }
+
+    func loadTracks(_ p: PlaylistInfo) async throws -> [Track] {
+        let rows: [[String: Any]]
+        let cb: (Int, Int) -> Void = { [weak self] n, t in Task { @MainActor in self?.progress = t > 0 ? Double(n) / Double(t) : nil } }
+        if p.isLiked { rows = try await api.pageAll("/me/tracks", progress: cb) }
+        else { rows = try await api.pageAll("/playlists/\(p.id)/items", query: ["additional_types": "track"], progress: cb) }
+        var out: [Track] = []
+        for r in rows {
+            let obj = (r["item"] as? [String: Any]) ?? (r["track"] as? [String: Any])
+            if let o = obj, let t = parseTrack(o, addedAt: (r["added_at"] as? String) ?? "") { out.append(t) }
+        }
+        return out
+    }
+
+    /// Fetches audio features, popularity and artist genres for tracks we haven't seen yet.
+    func enrichTracks(_ tracks: [Track], features: Bool = true) async {
+        if features {
+            let ids = Array(Set(tracks.filter { !$0.isLocal && enrich.af[$0.tid] == nil }.map { $0.tid }))
+            if !ids.isEmpty {
+                let r = await Recco.fetch(ids)
+                for (k, v) in r.af { enrich.af[k] = v }
+                for (k, v) in r.pop { enrich.pop[k] = v }
+            }
+        }
+        let aids = Array(Set(tracks.flatMap { $0.artistIds }.filter { enrich.genres[$0] == nil }))
+        for chunk in aids.chunks(50) {
+            if let j = try? await api.send("GET", "/artists", query: ["ids": chunk.joined(separator: ",")]) {
+                for a in (j["artists"] as? [[String: Any]]) ?? [] {
+                    if let id = a["id"] as? String { enrich.genres[id] = (a["genres"] as? [String]) ?? [] }
+                }
+            }
+        }
+    }
+
+    // MARK: writing
+    func createPlaylist(name: String, desc: String = "Made with Lycro Spotify", tracks: [Track]) async throws -> String {
+        let j = try await api.send("POST", "/me/playlists", body: ["name": name, "public": !privatePlaylists, "description": desc])
+        guard let id = j["id"] as? String else { throw APIError(status: 0, body: "Playlist was not created") }
+        try await addUris(id, tracks.filter { !$0.isLocal }.map { $0.uri })
+        return id
+    }
+    func addUris(_ id: String, _ uris: [String]) async throws {
+        for c in uris.chunks(100) { try await api.send("POST", "/playlists/\(id)/items", body: ["uris": c]) }
+    }
+    func rewrite(_ p: PlaylistInfo, with tracks: [Track]) async throws {
+        let uris = tracks.filter { !$0.isLocal }.map { $0.uri }
+        try await api.send("PUT", "/playlists/\(p.id)/items", body: ["uris": Array(uris.prefix(100))])
+        try await addUris(p.id, Array(uris.dropFirst(100)))
+    }
+    /// Reorders with single-item moves so every track keeps its original "date added".
+    func reorderInPlace(_ p: PlaylistInfo, from original: [Track], to target: [Track]) async throws {
+        var cur = original.map { $0.uri }
+        let want = target.map { $0.uri }
+        var moves = 0
+        for i in 0..<want.count where cur[i] != want[i] {
+            guard let j = cur[(i + 1)...].firstIndex(of: want[i]) else { continue }
+            try await api.send("PUT", "/playlists/\(p.id)/items", body: ["range_start": j, "insert_before": i, "range_length": 1])
+            let u = cur.remove(at: j); cur.insert(u, at: i)
+            moves += 1
+            progress = Double(i) / Double(max(want.count, 1))
+        }
+    }
+    /// Saves `working` back to the playlist: moves only if the same tracks, otherwise rewrites.
+    func sync(_ p: PlaylistInfo, original: [Track], working: [Track]) async throws {
+        if p.isLiked { throw APIError(status: 0, body: "Liked Songs can't be reordered by Spotify. Use Save as new playlist.") }
+        if original.map({ $0.uri }).sorted() == working.map({ $0.uri }).sorted() { try await reorderInPlace(p, from: original, to: working) }
+        else { try await rewrite(p, with: working) }
+    }
+    func likeAll(_ tracks: [Track]) async throws {
+        let ids = tracks.filter { !$0.isLocal }.map { $0.tid }
+        for c in ids.chunks(40) {
+            do { try await api.send("PUT", "/me/library", query: ["uris": c.map { "spotify:track:\($0)" }.joined(separator: ",")]) }
+            catch { try await api.send("PUT", "/me/tracks", body: ["ids": c]) }
+        }
+    }
+}

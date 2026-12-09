@@ -1,0 +1,213 @@
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View {
+        let t = m.theme
+        ZStack {
+            Backdrop()
+            if !m.signedIn {
+                SetupView()
+            } else {
+                TabView {
+                    LibraryView().tabItem { Label("Library", systemImage: "music.note.list") }
+                    DiscoverView().tabItem { Label("Discover", systemImage: "sparkles") }
+                    StatsView().tabItem { Label("Stats", systemImage: "chart.bar.fill") }
+                    SettingsView().tabItem { Label("Settings", systemImage: "gearshape.fill") }
+                }
+            }
+            if let b = m.busy {
+                VStack(spacing: 10) {
+                    if let p = m.progress { ProgressView(value: p).frame(width: 160) } else { ProgressView() }
+                    Text(b).font(.subheadline.weight(.semibold))
+                }
+                .padding(22).glass(22)
+                .transition(.opacity)
+            }
+            VStack {
+                Spacer()
+                if let s = m.toast {
+                    Text(s).font(.subheadline.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 10).glass(16)
+                        .padding(.bottom, 90).transition(.opacity)
+                }
+            }
+        }
+        .foregroundStyle(t.text)
+        .tint(t.accent)
+        .animation(.easeInOut(duration: 0.2), value: m.busy)
+        .animation(.easeInOut(duration: 0.2), value: m.toast)
+        .alert("Something went wrong", isPresented: Binding(get: { m.errorText != nil }, set: { if !$0 { m.errorText = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(m.errorText ?? "") }
+    }
+}
+
+struct SetupView: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Lycro Spotify").font(.system(size: 34, weight: .bold, design: .rounded)).padding(.top, 40)
+                Text("Sort, clean, filter, merge and analyse your playlists. Free and open source.").foregroundStyle(m.theme.sub)
+                Card {
+                    Text("One-time setup").font(.headline)
+                    Text("Spotify only lets each person use their own app key, so this takes a minute:").font(.subheadline)
+                    Text("1. Open developer.spotify.com/dashboard and create an app.\n2. Add this Redirect URI:\n3. Tick “Web API”, save, copy the Client ID.\n4. Paste it below. If you're not the app owner, ask the owner to add your Spotify email under User Management.")
+                        .font(.footnote).foregroundStyle(m.theme.sub)
+                    Text(SpotifyAPI.redirect).font(.footnote.monospaced()).textSelection(.enabled)
+                    Button { UIPasteboard.general.string = SpotifyAPI.redirect } label: { GlassLabel(title: "Copy redirect URI", icon: "doc.on.doc") }
+                    Link("Open Spotify dashboard", destination: URL(string: "https://developer.spotify.com/dashboard")!).font(.subheadline.weight(.semibold))
+                }
+                Card {
+                    TextField("Spotify Client ID", text: $m.clientId).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .padding(12).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    Button { m.signIn() } label: {
+                        Text("Sign in with Spotify").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
+                            .background(m.theme.accent, in: RoundedRectangle(cornerRadius: 16)).foregroundStyle(.black.opacity(0.85))
+                    }
+                }
+            }.padding(20)
+        }
+    }
+}
+
+struct LibraryView: View {
+    @EnvironmentObject var m: AppModel
+    @State private var combine = false
+    @State private var query = ""
+    var shown: [PlaylistInfo] { query.isEmpty ? m.playlists : m.playlists.filter { $0.name.localizedCaseInsensitiveContains(query) } }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(shown) { p in
+                        if p.readable || p.isLiked {
+                            NavigationLink(value: p) { row(p) }.buttonStyle(.plain)
+                        } else { row(p).opacity(0.45) }
+                    }
+                    if m.playlists.contains(where: { !$0.readable }) {
+                        Text("Greyed-out playlists belong to other people. Spotify only lets apps read playlists you own or collaborate on.")
+                            .font(.caption).foregroundStyle(m.theme.sub).padding(.top, 8)
+                    }
+                }.padding(16)
+            }
+            .refreshable { await m.refreshPlaylists() }
+            .navigationTitle("Library")
+            .searchable(text: $query)
+            .navigationDestination(for: PlaylistInfo.self) { PlaylistView(playlist: $0) }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { combine = true } label: { Image(systemName: "rectangle.stack.badge.plus") } } }
+            .sheet(isPresented: $combine) { CombineSheet() }
+            .scrollContentBackground(.hidden)
+        }
+    }
+    func row(_ p: PlaylistInfo) -> some View {
+        HStack(spacing: 12) {
+            if p.isLiked { Image(systemName: "heart.fill").frame(width: 52, height: 52).background(m.theme.accent.opacity(0.35), in: RoundedRectangle(cornerRadius: 10)) }
+            else { Cover(url: p.image, size: 52) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.name).font(.headline).lineLimit(1)
+                Text("\(p.total) songs" + (p.isLiked ? "" : " · \(p.ownerName)")).font(.caption).foregroundStyle(m.theme.sub).lineLimit(1)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(m.theme.sub)
+        }.padding(10).glass(18)
+    }
+}
+
+struct CombineSheet: View {
+    @EnvironmentObject var m: AppModel
+    @Environment(\.dismiss) var dismiss
+    enum Op: String, CaseIterable, Identifiable { case merge = "Merge", common = "Common songs", only = "Only in first", copy = "Copy"; var id: String { rawValue } }
+    @State private var picked: [String] = []
+    @State private var op: Op = .merge
+    @State private var dedupe = true
+    @State private var name = "Combined playlist"
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Picker("Operation", selection: $op) { ForEach(Op.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+                    Text(hint).font(.footnote).foregroundStyle(m.theme.sub)
+                    if op == .merge { Toggle("Remove duplicates", isOn: $dedupe) }
+                    TextField("New playlist name", text: $name).padding(12).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    ForEach(m.playlists.filter { $0.readable || $0.isLiked }) { p in
+                        let idx = picked.firstIndex(of: p.id)
+                        HStack {
+                            Text(idx.map { "\($0 + 1)" } ?? "").font(.caption.bold()).frame(width: 22)
+                            Text(p.name).lineLimit(1)
+                            Spacer(); Text("\(p.total)").foregroundStyle(m.theme.sub)
+                        }
+                        .padding(10).glass(12)
+                        .onTapGesture { if let i = idx { picked.remove(at: i) } else { picked.append(p.id) } }
+                    }
+                }.padding(16)
+            }
+            .navigationTitle("Combine playlists").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Create") { create() }.disabled(picked.count < (op == .copy ? 1 : 2)) }
+            }
+        }
+    }
+    var hint: String {
+        switch op {
+        case .merge: return "Tap playlists in order. All songs go into one new playlist."
+        case .common: return "Songs that appear in every selected playlist."
+        case .only: return "Songs in the first selected playlist that are in none of the others."
+        case .copy: return "Duplicates the first selected playlist."
+        }
+    }
+    func create() {
+        let ids = picked, op = op, dedupe = dedupe, name = name
+        dismiss()
+        m.run("Building playlist…") {
+            var lists: [[Track]] = []
+            for id in ids { if let p = m.playlists.first(where: { $0.id == id }) { lists.append(try await m.loadTracks(p)) } }
+            var out: [Track]
+            switch op {
+            case .merge: out = Tools.union(lists, dedupe: dedupe)
+            case .common: out = lists.dropFirst().reduce(lists[0]) { Tools.intersection($0, $1) }
+            case .only: out = lists.dropFirst().reduce(lists[0]) { Tools.difference($0, $1) }
+            case .copy: out = lists[0]
+            }
+            _ = try await m.createPlaylist(name: name, tracks: out)
+            await m.refreshPlaylists()
+            return "Created “\(name)” with \(out.count) songs"
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Card {
+                        Text("Signed in as \(m.meName)").font(.headline)
+                        Button(role: .destructive) { m.signOut() } label: { GlassLabel(title: "Sign out", icon: "rectangle.portrait.and.arrow.right") }
+                    }
+                    Card {
+                        Text("Spotify app").font(.headline)
+                        TextField("Client ID", text: $m.clientId).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .padding(10).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        Text("Redirect URI: \(SpotifyAPI.redirect)").font(.caption).foregroundStyle(m.theme.sub).textSelection(.enabled)
+                    }
+                    Card {
+                        Toggle("Haptics", isOn: $m.haptics)
+                        Toggle("Reduce effects", isOn: $m.reduceEffects)
+                        Toggle("Create new playlists as private", isOn: $m.privatePlaylists)
+                    }
+                    Card {
+                        Text("About").font(.headline)
+                        Text("Audio features (BPM, energy, key…) and popularity come from the free ReccoBeats API because Spotify closed those endpoints to new apps. A few tracks may have no data and sort last.")
+                            .font(.footnote).foregroundStyle(m.theme.sub)
+                        Link("Web version: lycro.net/spotify", destination: URL(string: "https://lycro.net/spotify")!)
+                        Link("Source code", destination: URL(string: "https://github.com/Lycro0/lycro-spotify")!)
+                    }
+                }.padding(16)
+            }
+            .navigationTitle("Settings")
+        }
+    }
+}

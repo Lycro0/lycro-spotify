@@ -1,0 +1,42 @@
+name: LycroSpotify
+options:
+  bundleIdPrefix: net.lycro
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGNING_ALLOWED: "NO"
+targets:
+  LycroSpotify:
+    type: application
+    platform: iOS
+    sources:
+      - LycroSpotify
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.lycro.spotify
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: "NO"
+    info:
+      path: Config/Info.plist
+      properties:
+        CFBundleDisplayName: Lycro Spotify
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        ITSAppUsesNonExemptEncryption: false
+        CADisableMinimumFrameDurationOnPhone: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: net.lycro.spotify
+            CFBundleURLSchemes:
+              - lycrospotify
