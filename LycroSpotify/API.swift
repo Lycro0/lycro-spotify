@@ -124,7 +124,7 @@ final class SpotifyAPI {
     /// Pages through a list endpoint, calling `progress` with the running count.
     /// Falls back to smaller page sizes when Spotify answers "Invalid limit" for an endpoint.
     func pageAll(_ path: String, query: [String: String] = [:], progress: ((Int, Int) -> Void)? = nil) async throws -> [[String: Any]] {
-        let kind = path.split(separator: "/").filter { !$0.contains(where: { $0.isNumber }) || $0.count < 8 }.joined(separator: "/")
+        let kind: String = path.split(separator: "/").filter { !$0.contains(where: { $0.isNumber }) || $0.count < 8 }.map { String($0) }.joined(separator: "/")
         let sizes = [50, 20, 10, 5]
         var out: [[String: Any]] = []
         var offset = 0
