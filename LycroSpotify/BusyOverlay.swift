@@ -47,7 +47,7 @@ struct BusyOverlay: View {
         ZStack {
             if let p = m.progress {
                 Circle().stroke(Color.white.opacity(0.15), lineWidth: 4)
-                Circle().trim(from: 0, to: p).stroke(m.theme.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
+                Circle().trim(from: 0, to: p).stroke(m.theme.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90)).animation(.linear(duration: 0.25), value: p)
             }
             ProgressView()
         }
