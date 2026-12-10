@@ -90,6 +90,8 @@ struct StatsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if let h = m.enrich.history { HistoryStatsCard(h: h) }
+                    Text("From your Spotify account").font(.headline).padding(.top, 4)
                     Picker("Range", selection: $range) {
                         Text("4 weeks").tag("short_term"); Text("6 months").tag("medium_term"); Text("All time").tag("long_term")
                     }.pickerStyle(.segmented)
@@ -116,6 +118,7 @@ struct StatsView: View {
             }
             .navigationTitle("Stats")
             .task(id: range) { await load() }
+            .task { let n = await m.syncRecentPlays(); if n > 0 { m.say("Added \(n) recent plays to your history") } }
         }
     }
 

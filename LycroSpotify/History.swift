@@ -60,6 +60,27 @@ struct HistoryIndex {
         return h
     }
 
+    /// Adds one play (e.g. from the live account) to the in-memory index.
+    mutating func add(uri: String, key: String, epoch: Int, ms: Int) {
+        func bump(_ s: PlayStat?) -> PlayStat {
+            guard var s = s else { return PlayStat(first: epoch, last: epoch, plays: 1, ms: ms) }
+            s.first = min(s.first, epoch); s.last = max(s.last, epoch); s.plays += 1; s.ms += ms
+            return s
+        }
+        let isNew = byUri[uri] == nil
+        byUri[uri] = bump(byUri[uri])
+        byName[key] = bump(byName[key])
+        if let i = entries.firstIndex(where: { $0.uri == uri }) { entries[i].s = byUri[uri]! }
+        else { entries.append(HistoryEntry(uri: uri, key: key, s: byUri[uri]!)) }
+        if isNew { tracks += 1 }
+        totalPlays += 1; last = max(last, epoch)
+        if first == 0 || first == Int.max { first = epoch }
+    }
+    func stored() -> StoredHistory {
+        StoredHistory(importedAt: importedAt.timeIntervalSince1970, plays: totalPlays, uris: entries.map { $0.uri }, keys: entries.map { $0.key },
+                      nums: entries.flatMap { [$0.s.first, $0.s.last, $0.s.plays, $0.s.ms] })
+    }
+
     static func day(_ epoch: Int) -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"; f.timeZone = TimeZone(identifier: "UTC"); f.locale = Locale(identifier: "en_US_POSIX")

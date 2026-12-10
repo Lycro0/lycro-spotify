@@ -165,6 +165,28 @@ extension Array {
             return "Imported \(idx.totalPlays) plays of \(idx.tracks) songs"
         }
     }
+    /// Pulls the account's last ~50 plays (Spotify's limit) and merges the ones newer than the export.
+    @discardableResult
+    func syncRecentPlays() async -> Int {
+        guard var h = enrich.history, signedIn else { return 0 }
+        guard let j = try? await api.send("GET", "/me/player/recently-played", query: ["limit": "50"]) else { return 0 }
+        let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let iso2 = ISO8601DateFormatter()
+        let cutoff = h.last
+        var rows: [(Int, String, String, Int)] = []
+        for it in (j["items"] as? [[String: Any]]) ?? [] {
+            guard let at = it["played_at"] as? String, let d = iso.date(from: at) ?? iso2.date(from: at),
+                  let tr = it["track"] as? [String: Any], let t = parseTrack(tr), !t.isLocal else { continue }
+            let e = Int(d.timeIntervalSince1970)
+            if e > cutoff { rows.append((e, t.uri, HistoryIndex.nameKey(t.name, t.primaryArtist), t.durationMs)) }
+        }
+        guard !rows.isEmpty else { return 0 }
+        for r in rows.sorted(by: { $0.0 < $1.0 }) { h.add(uri: r.1, key: r.2, epoch: r.0, ms: r.3) }
+        enrich.history = h
+        let s = h.stored(), target = historyURL
+        Task.detached { if let d = try? JSONEncoder().encode(s) { try? d.write(to: target, options: .atomic) } }
+        return rows.count
+    }
     func removeHistory() {
         enrich.history = nil
         try? FileManager.default.removeItem(at: historyURL)
