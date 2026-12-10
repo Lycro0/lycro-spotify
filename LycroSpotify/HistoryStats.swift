@@ -7,14 +7,28 @@ struct HistoryStatsCard: View {
     func title(_ key: String) -> String { String(key.split(separator: "|", omittingEmptySubsequences: false).first ?? "").capitalized }
     func artist(_ key: String) -> String { String(key.split(separator: "|", omittingEmptySubsequences: false).last ?? "").capitalized }
 
-    var body: some View {
+    struct Data {
+        var hours: Int; var artistPlays: [String: Int]; var topArtists: [(key: String, value: Int)]
+        var byKey: [String: HistoryEntry]; var topSongs: [HistoryEntry]; var years: [(Int, Int)]
+    }
+    func compute() -> Data {
         let hours = h.entries.reduce(0) { $0 + $1.s.ms } / 3_600_000
-        let artistPlays: [String: Int] = h.entries.reduce(into: [:]) { $0[artist($1.key), default: 0] += $1.s.plays }
-        let topArtists = artistPlays.sorted { $0.value > $1.value }.prefix(10)
+        var artistPlays: [String: Int] = [:]
         var byKey: [String: HistoryEntry] = [:]
-        for e in h.entries { if let o = byKey[e.key] { byKey[e.key] = HistoryEntry(uri: o.uri, key: e.key, s: PlayStat(first: min(o.s.first, e.s.first), last: max(o.s.last, e.s.last), plays: o.s.plays + e.s.plays, ms: o.s.ms + e.s.ms)) } else { byKey[e.key] = e } }
-        let topSongs = byKey.values.sorted { $0.s.plays > $1.s.plays }.prefix(15)
-        let years: [(Int, Int)] = Dictionary(grouping: byKey.values, by: { HistoryFilter.year($0.s.first) }).map { ($0.key, $0.value.count) }.sorted { $0.0 < $1.0 }
+        for e in h.entries {
+            artistPlays[artist(e.key), default: 0] += e.s.plays
+            if let o = byKey[e.key] {
+                byKey[e.key] = HistoryEntry(uri: o.uri, key: e.key, s: PlayStat(first: min(o.s.first, e.s.first), last: max(o.s.last, e.s.last), plays: o.s.plays + e.s.plays, ms: o.s.ms + e.s.ms))
+            } else { byKey[e.key] = e }
+        }
+        let topArtists = Array(artistPlays.sorted { $0.value > $1.value }.prefix(10)).map { (key: $0.key, value: $0.value) }
+        let topSongs = Array(byKey.values.sorted { $0.s.plays > $1.s.plays }.prefix(15))
+        let years = Dictionary(grouping: byKey.values, by: { HistoryFilter.year($0.s.first) }).map { ($0.key, $0.value.count) }.sorted { $0.0 < $1.0 }
+        return Data(hours: hours, artistPlays: artistPlays, topArtists: topArtists, byKey: byKey, topSongs: topSongs, years: years)
+    }
+    var body: some View {
+        let d = compute()
+        let hours = d.hours, artistPlays = d.artistPlays, topArtists = d.topArtists, byKey = d.byKey, topSongs = d.topSongs, years = d.years
         VStack(alignment: .leading, spacing: 14) {
             Text("Your listening history").font(.headline)
             Card {
