@@ -192,6 +192,7 @@ struct PlaylistView: View {
         lastKey = lv.first?.key ?? .title
         m.run("Sorting…") {
             await m.enrichTracks(working, report: true)
+            try Task.checkCancellation()
             working = Tools.sort(working, levels: lv, e: m.enrich)
             return nil
         }
@@ -200,6 +201,7 @@ struct PlaylistView: View {
         let c = criteria
         m.run("Filtering…") {
             await m.enrichTracks(working, report: true)
+            try Task.checkCancellation()
             working = Tools.filter(working, c, e: m.enrich)
             return "\(working.count) songs match"
         }
@@ -224,6 +226,7 @@ struct PlaylistView: View {
     func exportCSV() {
         m.run("Preparing CSV…") {
             await m.enrichTracks(working, report: true)
+            try Task.checkCancellation()
             let safe = playlist.name.replacingOccurrences(of: "/", with: "-")
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe).csv")
             try Tools.csv(working, e: m.enrich).write(to: url, atomically: true, encoding: .utf8)
@@ -419,7 +422,7 @@ struct SplitSheet: View {
                     m.run("Creating \(gs.count) playlists…") {
                         for (i, g) in gs.enumerated() {
                             _ = try await m.createPlaylist(name: "\(base) – \(g.0)", tracks: g.1)
-                            m.progress = Double(i + 1) / Double(gs.count)
+                            m.setProgress(i + 1, gs.count)
                         }
                         await m.refreshPlaylists()
                         return "Created \(gs.count) playlists"

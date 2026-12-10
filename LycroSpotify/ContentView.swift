@@ -35,7 +35,7 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: m.busy)
         .animation(.easeInOut(duration: 0.2), value: m.toast)
-        .onChange(of: tab) { _ in if m.busy != nil { m.busyMinimized = true } }
+        .onChange(of: tab) { _ in for i in m.jobs.indices { m.jobs[i].minimized = true } }
         .alert("Something went wrong", isPresented: Binding(get: { m.errorText != nil }, set: { if !$0 { m.errorText = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(m.errorText ?? "") }

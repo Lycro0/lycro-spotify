@@ -23,13 +23,11 @@ extension Array {
     @Published var meName = ""
     @Published var playlists: [PlaylistInfo] = []
     @Published var enrich = Enrichment()
-    @Published var busy: String?
-    @Published var progress: Double?
-    @Published var busyMinimized = false
-    @Published var progressNote = ""
-    @Published var progressDone = 0
-    @Published var progressTotal = 0
     @Published var artistTarget: ArtistRef?
+    @Published var jobs: [Job] = []
+    @TaskLocal static var currentJob: UUID?
+    var busy: String? { jobs.first?.title }
+    var progress: Double? { jobs.first.flatMap { $0.total > 0 ? min(1, Double($0.done) / Double($0.total)) : nil } }
     @Published var toast: String?
     @Published var errorText: String?
     @Published var importLog = ""
@@ -63,26 +61,40 @@ extension Array {
     }
     /// Runs long work with a busy overlay, reporting success/failure.
     func run(_ title: String, _ work: @escaping () async throws -> String?) {
-        Task {
-            hookRateLimit()
+        hookRateLimit()
+        let job = Job(title: title)
+        let id = job.id
+        jobs.append(job)
+        if jobs.count == 1 { LiveProgress.shared.start(title) }
+        let t = Task { @MainActor in
             var bg = UIBackgroundTaskIdentifier.invalid
-            bg = UIApplication.shared.beginBackgroundTask(withName: "lycro-work") { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
+            bg = UIApplication.shared.beginBackgroundTask(withName: "lycro-work-\(id)") { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
             defer { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) } }
-            busy = title; progress = nil; progressDone = 0; progressTotal = 0; busyMinimized = false; progressNote = ""
-            LiveProgress.shared.start(title)
-            do { if let msg = try await work() { say(msg) }; buzz(true) }
-            catch { errorText = error.localizedDescription; buzz(false) }
-            busy = nil; progress = nil; progressDone = 0; progressTotal = 0; progressNote = ""
-            LiveProgress.shared.end()
+            await Self.$currentJob.withValue(id) {
+                do { if let msg = try await work() { self.say(msg) }; self.buzz(true) }
+                catch is CancellationError { self.say("Cancelled") }
+                catch let e as URLError where e.code == .cancelled { self.say("Cancelled") }
+                catch {
+                    if Task.isCancelled { self.say("Cancelled") } else { self.errorText = error.localizedDescription; self.buzz(false) }
+                }
+            }
+            self.jobs.removeAll { $0.id == id }
+            if let f = self.jobs.first { LiveProgress.shared.update(f.title, f.done, f.total) } else { LiveProgress.shared.end() }
         }
+        if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].task = t }
     }
+    func cancel(_ id: UUID) { jobs.first(where: { $0.id == id })?.task?.cancel() }
     func hookRateLimit() {
-        SpotifyAPI.onRateLimit = { [weak self] s in Task { @MainActor in self?.progressNote = "Spotify is rate limiting, waiting \(s)s…" } }
+        SpotifyAPI.onRateLimit = { [weak self] s in Task { @MainActor in self?.setNote("Spotify is rate limiting, waiting \(s)s…") } }
     }
     func setProgress(_ n: Int, _ t: Int) {
-        progressDone = n; progressTotal = t
-        progress = t > 0 ? min(1, Double(n) / Double(t)) : nil
-        LiveProgress.shared.update(busy ?? "Working…", n, t)
+        guard let id = Self.currentJob, let i = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[i].done = n; jobs[i].total = t
+        if i == 0 { LiveProgress.shared.update(jobs[0].title, n, t) }
+    }
+    func setNote(_ s: String) {
+        guard let id = Self.currentJob, let i = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[i].note = s
     }
     func setAccent(from urlString: String?) {
         guard let s = urlString, let u = URL(string: s) else { return }
@@ -300,14 +312,14 @@ extension Array {
     func artistTracks(_ a: ArtistRef, everything: Bool, dedupe: Bool) async throws -> [Track] {
         setProgress(0, 0)
         let groups = everything ? "album,single,appears_on,compilation" : "album,single"
-        progressNote = "Finding releases…"
+        setNote("Finding releases…")
         let albums = try await api.pageAll("/artists/\(a.id)/albums", query: ["include_groups": groups]) { [weak self] n, t in Task { @MainActor in self?.setProgress(n, t) } }
         let api = self.api
         var out: [Track] = []
         var done = 0
         setProgress(0, albums.count)
-        progressNote = "Collecting songs…"
-        func report() { setProgress(done, albums.count); progressNote = "\(out.count) songs collected from \(done)/\(albums.count) releases" }
+        setNote("Collecting songs…")
+        func report() { setProgress(done, albums.count); setNote("\(out.count) songs collected from \(done)/\(albums.count) releases") }
         var useBatch = true
         var rest = albums
         // Fast path: 20 releases per request (falls back if Spotify refuses the bulk endpoint).
@@ -324,12 +336,14 @@ extension Array {
                     let m = albumMeta(al)
                     out += rows.compactMap { r in var o = r; o["album"] = m; return parseTrack(o) }
                 }
+                try Task.checkCancellation()
                 processed += chunk.count; done = processed; report()
             }
             if useBatch { rest = [] } else { rest = Array(albums.dropFirst(processed)) }
         }
         // Fallback: one request per release, three at a time.
         for batch in rest.chunks(3) {
+            try Task.checkCancellation()
             try await withThrowingTaskGroup(of: [Track].self) { g in
                 for al in batch {
                     g.addTask {
@@ -342,7 +356,7 @@ extension Array {
                 for try await ts in g { out += ts; done += 1; report() }
             }
         }
-        progressNote = ""
+        setNote("")
         out = out.filter { $0.artistIds.contains(a.id) }.sorted { $0.releaseDate < $1.releaseDate }
         var seen = Set<String>()
         out = out.filter { t in
@@ -386,6 +400,7 @@ extension Array {
             let u = cur.remove(at: j); cur.insert(u, at: i)
             moves += 1
             setProgress(i, want.count)
+            try Task.checkCancellation()
         }
     }
     /// Saves `working` back to the playlist: moves only if the same tracks, otherwise rewrites.
@@ -405,4 +420,15 @@ extension Array {
 
 func albumMeta(_ al: [String: Any]) -> [String: Any] {
     ["name": al["name"] ?? "", "release_date": al["release_date"] ?? "", "images": al["images"] ?? []]
+}
+
+struct Job: Identifiable {
+    let id = UUID()
+    var title: String
+    var done = 0
+    var total = 0
+    var note = ""
+    var minimized = false
+    var task: Task<Void, Never>?
+    var fraction: Double? { total > 0 ? min(1, Double(done) / Double(total)) : nil }
 }

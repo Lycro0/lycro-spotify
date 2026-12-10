@@ -132,6 +132,7 @@ final class SpotifyAPI {
         var out: [[String: Any]] = []
         var offset = 0
         while true {
+            try Task.checkCancellation()
             var j: [String: Any]? = nil
             var lastErr: Error?
             for size in sizes where size <= (limitFor[kind] ?? 50) {
