@@ -235,6 +235,21 @@ extension Array {
         }
     }
 
+    func duplicate(_ p: PlaylistInfo) {
+        run("Duplicating…") {
+            let tracks: [Track]
+            do { tracks = try await self.loadTracks(p) }
+            catch let e as APIError where e.status == 403 || e.status == 404 {
+                throw APIError(status: 0, body: "Spotify doesn't let apps read “\(p.name)” because it isn't yours. Duplicate it inside the Spotify app instead (… menu → Add to other playlist), then it will show up here as your own.")
+            }
+            guard !tracks.isEmpty else { throw APIError(status: 0, body: "No songs could be read from “\(p.name)”.") }
+            self.setProgress(0, tracks.count)
+            _ = try await self.createPlaylist(name: p.name + " (copy)", desc: "Copy of \(p.name). Made with Lycro Spotify", tracks: tracks)
+            await self.refreshPlaylists()
+            return "Created “\(p.name) (copy)” with \(tracks.count) songs"
+        }
+    }
+
     // MARK: artists
     func searchArtists(_ q: String) async throws -> [ArtistRef] {
         let j = try await api.send("GET", "/search", query: ["q": q, "type": "artist", "limit": "10"])

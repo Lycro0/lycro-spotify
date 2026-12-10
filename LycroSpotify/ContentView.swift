@@ -75,6 +75,7 @@ struct LibraryView: View {
     @EnvironmentObject var m: AppModel
     @State private var combine = false
     @State private var query = ""
+    @State private var dupAsk: PlaylistInfo?
     var shown: [PlaylistInfo] { query.isEmpty ? m.playlists : m.playlists.filter { $0.name.localizedCaseInsensitiveContains(query) } }
     var body: some View {
         NavigationStack {
@@ -83,7 +84,9 @@ struct LibraryView: View {
                     ForEach(shown) { p in
                         if p.readable || p.isLiked {
                             NavigationLink(value: p) { row(p).contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous)) }.buttonStyle(.plain)
-                        } else { row(p).opacity(0.45) }
+                        } else {
+                            Button { dupAsk = p } label: { row(p).opacity(0.45).contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous)) }.buttonStyle(.plain)
+                        }
                     }
                     if m.playlists.contains(where: { !$0.readable }) {
                         Text("Greyed-out playlists belong to other people. Spotify only lets apps read playlists you own or collaborate on.")
@@ -97,6 +100,12 @@ struct LibraryView: View {
             .navigationDestination(for: PlaylistInfo.self) { PlaylistView(playlist: $0) }
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button { combine = true } label: { Image(systemName: "rectangle.stack.badge.plus") } } }
             .sheet(isPresented: $combine) { CombineSheet() }
+            .confirmationDialog(dupAsk?.name ?? "", isPresented: Binding(get: { dupAsk != nil }, set: { if !$0 { dupAsk = nil } }), titleVisibility: .visible) {
+                if let p = dupAsk {
+                    Button("Create a duplicate of this playlist") { m.duplicate(p) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("This playlist belongs to someone else. Spotify may refuse to let apps read it; if so you'll see a message.") }
             .scrollContentBackground(.hidden)
         }
     }
