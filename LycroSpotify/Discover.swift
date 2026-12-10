@@ -7,6 +7,7 @@ struct DiscoverView: View {
     @State private var recs: [Rec] = []
     @State private var title = "Discover mix"
     @State private var loading = false
+    @State private var showHist = false
     let quick = ["Chill study", "Gym hype", "Rainy day sad", "Feel good summer", "Late night drive", "Party dance", "Romantic dinner", "Angry rage"]
 
     var body: some View {
@@ -21,6 +22,11 @@ struct DiscoverView: View {
                             HStack { ForEach(quick, id: \.self) { q in Button { vibe = q } label: { Text(q).font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 6).background(Color.white.opacity(0.1), in: Capsule()) } } }
                         }
                         Button { mood() } label: { GlassLabel(title: "Generate", icon: "wand.and.stars") }.disabled(vibe.isEmpty)
+                    }
+                    Card {
+                        Text("From my listening history").font(.headline)
+                        Text("Make a playlist from your Spotify data: filter by play count, years, artist, and more.").font(.footnote).foregroundStyle(m.theme.sub)
+                        Button { showHist = true } label: { GlassLabel(title: "Build from history", icon: "clock.arrow.circlepath") }
                     }
                     Card {
                         Text("Daily discover").font(.headline)
@@ -40,6 +46,7 @@ struct DiscoverView: View {
                 }.padding(16)
             }
             .navigationTitle("Discover")
+            .sheet(isPresented: $showHist) { HistoryPlaylistSheet().environmentObject(m).presentationDetents([.large]) }
         }
     }
 

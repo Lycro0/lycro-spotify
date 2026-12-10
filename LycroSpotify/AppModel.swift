@@ -288,9 +288,12 @@ extension Array {
 
     // MARK: writing
     func createPlaylist(name: String, desc: String = "Made with Lycro Spotify", tracks: [Track]) async throws -> String {
+        try await createPlaylist(name: name, desc: desc, uris: tracks.filter { !$0.isLocal }.map { $0.uri })
+    }
+    func createPlaylist(name: String, desc: String = "Made with Lycro Spotify", uris: [String]) async throws -> String {
         let j = try await api.send("POST", "/me/playlists", body: ["name": name, "public": !privatePlaylists, "description": desc] as [String: Any])
         guard let id = j["id"] as? String else { throw APIError(status: 0, body: "Playlist was not created") }
-        try await addUris(id, tracks.filter { !$0.isLocal }.map { $0.uri })
+        try await addUris(id, uris)
         return id
     }
     func addUris(_ id: String, _ uris: [String]) async throws {

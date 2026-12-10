@@ -3,6 +3,8 @@ import Compression
 
 struct PlayStat { var first: Int; var last: Int; var plays: Int; var ms: Int }
 
+struct HistoryEntry { var uri: String; var key: String; var s: PlayStat }
+
 struct StoredHistory: Codable {
     var v = 1
     var importedAt: Double
@@ -16,6 +18,7 @@ struct StoredHistory: Codable {
 struct HistoryIndex {
     var byUri: [String: PlayStat] = [:]
     var byName: [String: PlayStat] = [:]
+    var entries: [HistoryEntry] = []
     var totalPlays = 0
     var tracks = 0
     var first = 0
@@ -46,7 +49,7 @@ struct HistoryIndex {
         h.first = Int.max; h.last = 0
         for i in 0..<uris.count {
             let s = PlayStat(first: nums[i * 4], last: nums[i * 4 + 1], plays: nums[i * 4 + 2], ms: nums[i * 4 + 3])
-            if !uris[i].isEmpty { h.byUri[uris[i]] = s }
+            if !uris[i].isEmpty { h.byUri[uris[i]] = s; h.entries.append(HistoryEntry(uri: uris[i], key: keys[i], s: s)) }
             if var o = h.byName[keys[i]] {
                 o.first = min(o.first, s.first); o.last = max(o.last, s.last); o.plays += s.plays; o.ms += s.ms
                 h.byName[keys[i]] = o

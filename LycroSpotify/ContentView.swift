@@ -179,6 +179,7 @@ struct CombineSheet: View {
 
 struct SettingsView: View {
     @EnvironmentObject var m: AppModel
+    @State private var histPlaylist = false
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -200,6 +201,7 @@ struct SettingsView: View {
                                 .font(.footnote).foregroundStyle(m.theme.sub)
                             HStack {
                                 Button { DocPicker.shared.present { urls in m.importHistory(urls) } } label: { GlassLabel(title: "Replace", icon: "square.and.arrow.down") }
+                                Button { histPlaylist = true } label: { GlassLabel(title: "Playlist", icon: "clock.arrow.circlepath") }
                                 Button(role: .destructive) { m.removeHistory() } label: { GlassLabel(title: "Remove", icon: "trash") }
                             }
                         } else {
@@ -234,6 +236,7 @@ struct SettingsView: View {
                 }.padding(16)
             }
             .navigationTitle("Settings")
+            .sheet(isPresented: $histPlaylist) { HistoryPlaylistSheet().environmentObject(m).presentationDetents([.large]) }
         }
     }
 }
