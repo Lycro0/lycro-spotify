@@ -234,7 +234,7 @@ async function recommend(seeds, size=30, targets={}){
 
 // ====== Listening history (Spotify data export) ======
 // ==HIST-START==
-const H = {idx:null};
+const H = {idx:null, json:''};
 function epochOf(s){ const m=/^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?/.exec(s||''); return m?Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0))/1000:null; }
 async function zipEntries(buf){
   const dv=new DataView(buf), n=dv.byteLength; let i=n-22; const lo=Math.max(0,n-22-65535);
@@ -292,7 +292,7 @@ const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('lycro',1); r.onupg
 const kv=async(mode,k,v)=>{ const db=await idb(); return new Promise((res,rej)=>{ const st=db.transaction('kv',mode==='get'?'readonly':'readwrite').objectStore('kv'); const q=mode==='get'?st.get(k):mode==='set'?st.put(v,k):st.delete(k); q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error); }); };
 function pickHistory(){ const i=document.createElement('input'); i.type='file'; i.multiple=true; i.accept='.zip,.json'; i.onchange=()=>{ if(i.files.length) importHistory([...i.files]); }; i.click(); }
 function importHistory(files){
-  task('Reading your listening history…', async()=>{ const s=await buildHistory(files,n=>busy('Reading file '+n+'…')); await kv('set','history',s); H.idx=makeHistory(s); render(); return `Imported ${s.plays.toLocaleString()} plays of ${s.uris.length.toLocaleString()} songs`; });
+  task('Reading your listening history…', async()=>{ const s=await buildHistory(files,n=>busy('Reading file '+n+'…')); await kv('set','history',s); H.idx=makeHistory(s); H.json=JSON.stringify(s); render(); return `Imported ${s.plays.toLocaleString()} plays of ${s.uris.length.toLocaleString()} songs`; });
 }
 function histPrompt(){
   modal('Import your Spotify data',`<p>To sort by what you listened to first, import your Spotify data export (the <b>.zip</b> from “Extended streaming history”). Request it at spotify.com/account/privacy.</p><p class="muted">It's read in this browser only. Per song we keep the first/last play, play count and time (plays under 30 s ignored). IP addresses and device info are discarded.</p><div class="row"><button class="btn pri" id="ih">Choose .zip file</button></div>`,m=>{ $('#ih',m).onclick=()=>{closeModal();pickHistory();}; });
@@ -560,9 +560,10 @@ function viewCombine(root){
 function viewSettings(root){
   root.innerHTML=`<div class="pad"><div class="card"><h3>Account</h3><p>Signed in as <b>${esc(S.me.display_name||S.me.id)}</b></p><button class="btn" id="lo">Sign out</button></div>
    <div class="card"><h3>Spotify app</h3><input class="in" id="cid" value="${esc(S.cid)}" spellcheck="false"><p class="muted">Redirect URI: <code>${esc(REDIRECT)}</code></p></div>
-   <div class="card"><h3>Listening history</h3>${H.idx?`<p>${H.idx.plays.toLocaleString()} plays of ${H.idx.tracks.toLocaleString()} songs, ${dayStr(H.idx.first)} → ${dayStr(H.idx.last)}</p><div class="row"><button class="btn" id="hr">Replace</button><button class="btn" id="hd">Remove</button></div>`:`<p class="muted">Import your Spotify data export (.zip) to sort playlists by what you listened to first, last or most.</p><div class="row"><button class="btn pri" id="hr">Import Spotify data (.zip)</button></div>`}<p class="muted">Request it at spotify.com/account/privacy → “Extended streaming history”. Processed in this browser only; only first/last play, play count and time per song are kept (plays under 30 s ignored). IP addresses and device info are discarded.</p></div>
+   <div class="card"><h3>Listening history</h3>${H.idx?`<p>${H.idx.plays.toLocaleString()} plays of ${H.idx.tracks.toLocaleString()} songs, ${dayStr(H.idx.first)} → ${dayStr(H.idx.last)}</p><div class="row"><button class="btn pri" id="hc">Copy for iPhone app</button><button class="btn" id="hr">Replace</button><button class="btn" id="hd">Remove</button></div>`:`<p class="muted">Import your Spotify data export (.zip) to sort playlists by what you listened to first, last or most.</p><div class="row"><button class="btn pri" id="hr">Import Spotify data (.zip)</button></div>`}<p class="muted">Request it at spotify.com/account/privacy → “Extended streaming history”. Processed in this browser only; only first/last play, play count and time per song are kept (plays under 30 s ignored). IP addresses and device info are discarded.</p></div>
    <div class="card"><h3>Preferences</h3><label class="row"><input type="checkbox" id="pv" ${S.settings.private?'checked':''}> Create new playlists as private</label><label class="row"><input type="checkbox" id="rd" ${S.settings.reduce?'checked':''}> Reduce effects (no colour fade)</label></div>
    <div class="card"><h3>About</h3><p class="muted">Free and open source. Audio features and popularity come from ReccoBeats because Spotify closed those endpoints to new apps; some tracks have no data and sort last. Get the iPhone app from <a href="https://github.com/Lycro0/lycro-spotify/releases/latest" target="_blank" rel="noopener">GitHub releases</a>.</p></div></div>`;
+  const hc=$('#hc',root); if(hc) hc.onclick=async()=>{ try{ await navigator.clipboard.writeText(H.json); toast('Copied! In the app: Settings → Listening history → Paste from clipboard'); }catch{ modal('Copy for iPhone app','<p>Select all, copy, then paste it in the app (Settings → Listening history → Paste from clipboard).</p><textarea id="ta" class="in" style="height:160px" readonly></textarea>',m=>{ const t=$('#ta',m); t.value=H.json; t.focus(); t.select(); }); } };
   $('#hr',root).onclick=pickHistory; const hd=$('#hd',root); if(hd) hd.onclick=async()=>{ await kv('del','history'); H.idx=null; toast('Listening history removed'); render(); };
   $('#lo',root).onclick=logout; $('#cid',root).onchange=e=>{S.cid=e.target.value.trim();ls.set('cid',S.cid);};
   $('#pv',root).onchange=e=>{S.settings.private=e.target.checked;ls.set('settings',S.settings);};
@@ -571,7 +572,7 @@ function viewSettings(root){
 
 // ====== Boot ======
 (async function(){
-  try{ const hs=await kv('get','history'); if(hs) H.idx=makeHistory(hs); }catch{}
+  try{ const hs=await kv('get','history'); if(hs){ H.idx=makeHistory(hs); H.json=JSON.stringify(hs); } }catch{}
   await handleRedirect();
   if(S.tok){ try{ await loadMe(); await loadPlaylists(); }catch(e){ toast('⚠️ '+e.message); if(/401/.test(e.message)) logout(); } }
   render();

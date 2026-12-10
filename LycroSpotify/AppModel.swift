@@ -122,6 +122,35 @@ extension Array {
             return "Imported \(result.totalPlays) plays of \(result.tracks) songs"
         }
     }
+    /// No-file-picker route: history JSON copied from the website ("Copy for iPhone app").
+    func importHistoryFromClipboard() {
+        log("Reading clipboard…")
+        guard let text = UIPasteboard.general.string, !text.isEmpty else {
+            log("Clipboard is empty.")
+            errorText = "The clipboard is empty. On lycro.net/spotify open Settings → Listening history → “Copy for iPhone app”, then try again."
+            return
+        }
+        let target = historyURL
+        run("Importing history…") {
+            let idx: HistoryIndex
+            do {
+                idx = try await Task.detached(priority: .userInitiated) { () throws -> HistoryIndex in
+                    guard let d = text.data(using: .utf8), let s = try? JSONDecoder().decode(StoredHistory.self, from: d),
+                          !s.uris.isEmpty, s.nums.count == s.uris.count * 4, s.keys.count == s.uris.count else {
+                        throw APIError(status: 0, body: "The clipboard doesn't contain Lycro history data. Copy it again from the website.")
+                    }
+                    try d.write(to: target, options: .atomic)
+                    return HistoryIndex.make(uris: s.uris, keys: s.keys, nums: s.nums, plays: s.plays, imported: Date(timeIntervalSince1970: s.importedAt))
+                }.value
+            } catch {
+                self.log("Error: \(error.localizedDescription)")
+                throw error
+            }
+            self.log("Done: \(idx.totalPlays) plays, \(idx.tracks) songs")
+            self.enrich.history = idx
+            return "Imported \(idx.totalPlays) plays of \(idx.tracks) songs"
+        }
+    }
     func removeHistory() {
         enrich.history = nil
         try? FileManager.default.removeItem(at: historyURL)

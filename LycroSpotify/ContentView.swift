@@ -206,7 +206,11 @@ struct SettingsView: View {
                         } else {
                             Text("Import your Spotify data export (.zip) to sort playlists by what you listened to first, last or most.")
                                 .font(.footnote).foregroundStyle(m.theme.sub)
-                            Button { DocPicker.shared.present { urls in m.importHistory(urls) } } label: { GlassLabel(title: "Import Spotify data (.zip)", icon: "square.and.arrow.down") }
+                            HStack {
+                                Button { DocPicker.shared.present { urls in m.importHistory(urls) } } label: { GlassLabel(title: "Import .zip", icon: "square.and.arrow.down") }
+                                Button { m.importHistoryFromClipboard() } label: { GlassLabel(title: "Paste from clipboard", icon: "doc.on.clipboard") }
+                            }
+                            Text("Easiest: import the zip on lycro.net/spotify, tap “Copy for iPhone app” in its Settings, then tap Paste here.").font(.caption).foregroundStyle(m.theme.sub)
                         }
                         if !m.importLog.isEmpty {
                             Text(m.importLog).font(.caption2.monospaced()).foregroundStyle(m.theme.sub).textSelection(.enabled)

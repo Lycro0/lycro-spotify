@@ -20,7 +20,7 @@ Everything the popular playlist-tool sites offer, in one place:
 | Stats | top songs, artists, genres (4 weeks / 6 months / all time), recently played |
 
 ## Install (iPhone)
-Download `LycroSpotify.ipa` from the [latest release](https://github.com/Lycro0/lycro-spotify/releases/latest) and sideload it with FlareStore, AltStore or Sideloadly.
+Download the `.ipa` from the [latest release](https://github.com/Lycro0/lycro-spotify/releases/latest) (every build gets its own `v1.1.N` tag) and sideload it with FlareStore, AltStore or Sideloadly.
 
 ## First-run setup (iOS and web)
 Spotify only lets each developer-mode app serve a handful of users, so you bring your own app key:
@@ -34,4 +34,4 @@ Spotify only lets each developer-mode app serve a handful of users, so you bring
 - "Release Radar" / Spotify-made playlists and background auto-sorting aren't possible.
 
 ## Build
-GitHub Actions builds the IPA on every push to `main` (XcodeGen, unsigned) and publishes it to the `latest` release. Web files live in `web/` and are copied to the website repo at `spotify/`.
+GitHub Actions builds the IPA on every push to `main` (XcodeGen, unsigned) and publishes it as a new release `v1.1.<build number>`. Web files live in `web/` and are copied to the website repo at `spotify/`.

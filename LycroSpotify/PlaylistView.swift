@@ -260,7 +260,10 @@ struct SortSheet: View {
                 } else {
                     Text("Import your Spotify data export (the .zip from Spotify's “Extended streaming history”) to sort by when you first listened. It's read on this device and only per-song totals are kept.")
                         .font(.footnote).foregroundStyle(m.theme.sub)
-                    Button { DocPicker.shared.present { urls in m.importHistory(urls); dismiss() } } label: { GlassLabel(title: "Import Spotify data (.zip)", icon: "square.and.arrow.down") }
+                    HStack {
+                        Button { DocPicker.shared.present { urls in m.importHistory(urls); dismiss() } } label: { GlassLabel(title: "Import .zip", icon: "square.and.arrow.down") }
+                        Button { m.importHistoryFromClipboard(); dismiss() } label: { GlassLabel(title: "Paste from clipboard", icon: "doc.on.clipboard") }
+                    }
                 }
             }
             ForEach($levels) { $lv in

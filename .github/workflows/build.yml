@@ -34,11 +34,12 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/LycroSpotify.xcarchive/Products/Applications/LycroSpotify.app Payload/
-          zip -qry LycroSpotify.ipa Payload
+          zip -qry "LycroSpotify-v1.1.${{ github.run_number }}.ipa" Payload
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --cleanup-tag --yes || true
-          gh release create latest LycroSpotify.ipa --title "Latest build" \
-            --notes "Unsigned IPA for FlareStore / AltStore / Sideloadly. Built from ${GITHUB_SHA::7}." --latest
+          TAG="v1.1.${{ github.run_number }}"
+          SUBJECT=$(git log -1 --pretty=%s)
+          gh release create "$TAG" "LycroSpotify-$TAG.ipa" --title "Lycro Spotify $TAG" \
+            --notes "Unsigned IPA for FlareStore / AltStore / Sideloadly. Build ${{ github.run_number }} (${GITHUB_SHA::7}): $SUBJECT" --latest
