@@ -3,7 +3,7 @@ import Compression
 
 struct PlayStat { var first: Int; var last: Int; var plays: Int; var ms: Int }
 
-struct HistoryEntry { var uri: String; var key: String; var s: PlayStat }
+struct HistoryEntry { var uri: String; var key: String; var s: PlayStat; var months: [Int: Int] = [:] }
 
 struct StoredHistory: Codable {
     var v = 1
@@ -12,6 +12,8 @@ struct StoredHistory: Codable {
     var uris: [String]
     var keys: [String]
     var nums: [Int]
+    /// Optional: per song, `n` then `n` pairs of (month index, plays that month). Month index = year*12 + month-1.
+    var mp: [Int]? = nil
 }
 
 /// Compact per-song listening stats built from a Spotify data export.
@@ -42,14 +44,34 @@ struct HistoryIndex {
         }
     }
 
-    static func make(uris: [String], keys: [String], nums: [Int], plays: Int, imported: Date) -> HistoryIndex {
+    /// Months since year 0 (year*12 + month-1) for a unix time, UTC.
+    static func monthIndex(_ epoch: Int) -> Int {
+        let days = Int((Double(epoch) / 86400).rounded(.down)) + 719468
+        let era = (days >= 0 ? days : days - 146096) / 146097
+        let doe = days - era * 146097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let m = mp < 10 ? mp + 3 : mp - 9
+        let y = yoe + era * 400 + (m <= 2 ? 1 : 0)
+        return y * 12 + (m - 1)
+    }
+    var hasMonths: Bool { entries.contains { !$0.months.isEmpty } }
+
+    static func make(uris: [String], keys: [String], nums: [Int], plays: Int, imported: Date, mp: [Int]? = nil) -> HistoryIndex {
         var h = HistoryIndex()
+        var cursor = 0
         guard nums.count == uris.count * 4, keys.count == uris.count else { return h }
         h.totalPlays = plays; h.importedAt = imported; h.tracks = uris.count
         h.first = Int.max; h.last = 0
         for i in 0..<uris.count {
             let s = PlayStat(first: nums[i * 4], last: nums[i * 4 + 1], plays: nums[i * 4 + 2], ms: nums[i * 4 + 3])
-            if !uris[i].isEmpty { h.byUri[uris[i]] = s; h.entries.append(HistoryEntry(uri: uris[i], key: keys[i], s: s)) }
+            var months: [Int: Int] = [:]
+            if let mp = mp, cursor < mp.count {
+                let n = mp[cursor]; cursor += 1
+                for _ in 0..<n where cursor + 1 < mp.count { months[mp[cursor]] = mp[cursor + 1]; cursor += 2 }
+            }
+            if !uris[i].isEmpty { h.byUri[uris[i]] = s; h.entries.append(HistoryEntry(uri: uris[i], key: keys[i], s: s, months: months)) }
             if var o = h.byName[keys[i]] {
                 o.first = min(o.first, s.first); o.last = max(o.last, s.last); o.plays += s.plays; o.ms += s.ms
                 h.byName[keys[i]] = o
@@ -70,15 +92,17 @@ struct HistoryIndex {
         let isNew = byUri[uri] == nil
         byUri[uri] = bump(byUri[uri])
         byName[key] = bump(byName[key])
-        if let i = entries.firstIndex(where: { $0.uri == uri }) { entries[i].s = byUri[uri]! }
-        else { entries.append(HistoryEntry(uri: uri, key: key, s: byUri[uri]!)) }
+        let mi = HistoryIndex.monthIndex(epoch)
+        if let i = entries.firstIndex(where: { $0.uri == uri }) { entries[i].s = byUri[uri]!; entries[i].months[mi, default: 0] += 1 }
+        else { entries.append(HistoryEntry(uri: uri, key: key, s: byUri[uri]!, months: [mi: 1])) }
         if isNew { tracks += 1 }
         totalPlays += 1; last = max(last, epoch)
         if first == 0 || first == Int.max { first = epoch }
     }
     func stored() -> StoredHistory {
         StoredHistory(importedAt: importedAt.timeIntervalSince1970, plays: totalPlays, uris: entries.map { $0.uri }, keys: entries.map { $0.key },
-                      nums: entries.flatMap { [$0.s.first, $0.s.last, $0.s.plays, $0.s.ms] })
+                      nums: entries.flatMap { [$0.s.first, $0.s.last, $0.s.plays, $0.s.ms] },
+                      mp: hasMonths ? entries.flatMap { e -> [Int] in [e.months.count] + e.months.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] } } : nil)
     }
 
     static func day(_ epoch: Int) -> String {
@@ -127,7 +151,7 @@ enum HistoryImporter {
         return days * 86400 + h * 3600 + mi * 60 + sec
     }
 
-    private struct Acc { var key: String; var stat: PlayStat }
+    private struct Acc { var key: String; var stat: PlayStat; var months: [Int: Int] = [:] }
 
     /// Reads zip / json files, keeps only plays of 30 s or more, and aggregates per song.
     /// IP addresses, devices and countries in the export are never read into the result.
@@ -151,9 +175,10 @@ enum HistoryImporter {
                 if var a = acc[id] {
                     a.stat.first = min(a.stat.first, t); a.stat.last = max(a.stat.last, t)
                     a.stat.plays += 1; a.stat.ms += ms
+                    a.months[HistoryIndex.monthIndex(t), default: 0] += 1
                     acc[id] = a
                 } else {
-                    acc[id] = Acc(key: HistoryIndex.nameKey(name, artist ?? ""), stat: PlayStat(first: t, last: t, plays: 1, ms: ms))
+                    acc[id] = Acc(key: HistoryIndex.nameKey(name, artist ?? ""), stat: PlayStat(first: t, last: t, plays: 1, ms: ms), months: [HistoryIndex.monthIndex(t): 1])
                 }
                 total += 1
             }
@@ -182,15 +207,16 @@ enum HistoryImporter {
         guard files > 0, !acc.isEmpty else {
             throw APIError(status: 0, body: "No listening history found. Use Spotify's “Extended streaming history” export (Account → Privacy → Download your data).")
         }
-        var uris: [String] = [], keys: [String] = [], nums: [Int] = []
+        var uris: [String] = [], keys: [String] = [], nums: [Int] = [], mp: [Int] = []
         for (id, a) in acc {
+            mp.append(a.months.count); for (m, c) in a.months.sorted(by: { $0.key < $1.key }) { mp += [m, c] }
             uris.append(id.hasPrefix("n:") ? "" : id)
             keys.append(a.key)
             nums += [a.stat.first, a.stat.last, a.stat.plays, a.stat.ms]
         }
         let now = Date()
-        let idx = HistoryIndex.make(uris: uris, keys: keys, nums: nums, plays: total, imported: now)
-        return (idx, StoredHistory(importedAt: now.timeIntervalSince1970, plays: total, uris: uris, keys: keys, nums: nums))
+        let idx = HistoryIndex.make(uris: uris, keys: keys, nums: nums, plays: total, imported: now, mp: mp)
+        return (idx, StoredHistory(importedAt: now.timeIntervalSince1970, plays: total, uris: uris, keys: keys, nums: nums, mp: mp))
     }
 }
 

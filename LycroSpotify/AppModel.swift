@@ -128,7 +128,7 @@ extension Array {
         Task {
             let idx: HistoryIndex? = await Task.detached(priority: .utility) { () -> HistoryIndex? in
                 guard let d = try? Data(contentsOf: url), let s = try? JSONDecoder().decode(StoredHistory.self, from: d) else { return nil }
-                return HistoryIndex.make(uris: s.uris, keys: s.keys, nums: s.nums, plays: s.plays, imported: Date(timeIntervalSince1970: s.importedAt))
+                return HistoryIndex.make(uris: s.uris, keys: s.keys, nums: s.nums, plays: s.plays, imported: Date(timeIntervalSince1970: s.importedAt), mp: s.mp)
             }.value
             if let idx { self.enrich.history = idx }
         }
@@ -172,7 +172,7 @@ extension Array {
                         throw APIError(status: 0, body: "The clipboard doesn't contain Lycro history data. Copy it again from the website.")
                     }
                     try d.write(to: target, options: .atomic)
-                    return HistoryIndex.make(uris: s.uris, keys: s.keys, nums: s.nums, plays: s.plays, imported: Date(timeIntervalSince1970: s.importedAt))
+                    return HistoryIndex.make(uris: s.uris, keys: s.keys, nums: s.nums, plays: s.plays, imported: Date(timeIntervalSince1970: s.importedAt), mp: s.mp)
                 }.value
             } catch {
                 self.log("Error: \(error.localizedDescription)")

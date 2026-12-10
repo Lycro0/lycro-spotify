@@ -16,28 +16,46 @@ struct HistoryFilter {
     var mergeVersions = true
     var order: Order = .mostPlayed
     var limit = 100             // 0 = no limit
+    var periodFrom = 0          // month index (year*12+month-1); 0 = no period
+    var periodTo = 0
+    var periodOn: Bool { periodFrom > 0 && periodTo >= periodFrom }
 
     static func year(_ epoch: Int) -> Int { Calendar(identifier: .gregorian).dateComponents(in: TimeZone(identifier: "UTC")!, from: Date(timeIntervalSince1970: TimeInterval(epoch))).year ?? 0 }
 
     func run(_ h: HistoryIndex) -> [HistoryEntry] {
         let q = artist.trimmingCharacters(in: .whitespaces).lowercased()
-        var list = h.entries.filter { e in
+        // plays that fall inside the chosen period (or all plays when no period is set)
+        func inPeriod(_ e: HistoryEntry) -> Int {
+            guard periodOn else { return e.s.plays }
+            return e.months.reduce(0) { $0 + (($1.key >= periodFrom && $1.key <= periodTo) ? $1.value : 0) }
+        }
+        var list: [HistoryEntry] = []
+        for e in h.entries {
+            var e = e
+            let p = inPeriod(e)
+            if periodOn && p == 0 { continue }
+            e.s.plays = p
             let s = e.s
-            if s.plays < minPlays { return false }
-            if maxPlays > 0 && s.plays > maxPlays { return false }
-            if minMinutes > 0 && s.ms < minMinutes * 60000 { return false }
+            if s.plays < minPlays { continue }
+            if maxPlays > 0 && s.plays > maxPlays { continue }
+            if minMinutes > 0 && !periodOn && s.ms < minMinutes * 60000 { continue }
             let fy = Self.year(s.first), ly = Self.year(s.last)
-            if firstFrom > 0 && fy < firstFrom { return false }
-            if firstTo > 0 && fy > firstTo { return false }
-            if lastFrom > 0 && ly < lastFrom { return false }
-            if lastTo > 0 && ly > lastTo { return false }
-            if !q.isEmpty && !e.key.lowercased().contains(q) { return false }
-            return true
+            if firstFrom > 0 && fy < firstFrom { continue }
+            if firstTo > 0 && fy > firstTo { continue }
+            if lastFrom > 0 && ly < lastFrom { continue }
+            if lastTo > 0 && ly > lastTo { continue }
+            if !q.isEmpty && !e.key.lowercased().contains(q) { continue }
+            list.append(e)
         }
         if mergeVersions {
             var best: [String: HistoryEntry] = [:]
-            for e in list { if let o = best[e.key], o.s.plays >= e.s.plays { continue }; best[e.key] = e }
-            list = Array(best.values)
+            var sum: [String: Int] = [:]
+            for e in list {
+                sum[e.key, default: 0] += e.s.plays
+                if let o = best[e.key], o.s.plays >= e.s.plays { continue }
+                best[e.key] = e
+            }
+            list = best.map { var e = $0.value; e.s.plays = sum[$0.key] ?? e.s.plays; return e }
         }
         switch order {
         case .mostPlayed: list.sort { ($0.s.plays, $0.s.ms) > ($1.s.plays, $1.s.ms) }
@@ -94,6 +112,7 @@ struct HistoryPlaylistSheet: View {
                         }
                     }
                 }
+                periodCard(h)
                 Card {
                     Stepper("At least \(f.minPlays) plays", value: $f.minPlays, in: 1...2000)
                     Stepper(f.maxPlays == 0 ? "No maximum plays" : "At most \(f.maxPlays) plays", value: $f.maxPlays, in: 0...5000)
@@ -134,6 +153,48 @@ struct HistoryPlaylistSheet: View {
                 Text("Import your Spotify data export in Settings first.").font(.footnote).foregroundStyle(m.theme.sub)
             }
         }
+    }
+    static let monthNames = Calendar(identifier: .gregorian).monthSymbols
+    func monthLabel(_ mi: Int) -> String { "\(Self.monthNames[mi % 12]) \(mi / 12)" }
+    func monthPicker(_ title: String, _ b: Binding<Int>, _ all: [Int]) -> some View {
+        HStack {
+            Text(title); Spacer()
+            Picker(title, selection: b) { ForEach(all, id: \.self) { Text(monthLabel($0)).tag($0) } }.pickerStyle(.menu)
+        }
+    }
+    @ViewBuilder func periodCard(_ h: HistoryIndex) -> some View {
+        if h.hasMonths {
+            let lo = HistoryIndex.monthIndex(h.first), hi = HistoryIndex.monthIndex(h.last)
+            let all = Array(lo...hi)
+            Card {
+                Toggle("Only count plays in a time period", isOn: Binding(get: { f.periodOn }, set: { on in
+                    if on { f.periodFrom = max(lo, hi - 11); f.periodTo = hi } else { f.periodFrom = 0; f.periodTo = 0 }
+                }))
+                if f.periodOn {
+                    monthPicker("From", $f.periodFrom, all)
+                    monthPicker("To", $f.periodTo, all)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            chip("Last 3 months") { f.periodFrom = max(lo, hi - 2); f.periodTo = hi }
+                            chip("Last 12 months") { f.periodFrom = max(lo, hi - 11); f.periodTo = hi }
+                            ForEach(Array(Set(all.map { $0 / 12 })).sorted(by: >), id: \.self) { y in
+                                chip(String(y)) { f.periodFrom = max(lo, y * 12); f.periodTo = min(hi, y * 12 + 11); name = "My \(y)" }
+                            }
+                        }
+                    }
+                    if f.periodTo < f.periodFrom { Text("“To” is before “From”.").font(.caption).foregroundStyle(.red) }
+                }
+            }
+        } else {
+            Card {
+                Text("Time periods").font(.headline)
+                Text("Import your Spotify zip again (Settings → Listening history → Replace) to unlock “plays during a time period”. Older imports only kept totals.")
+                    .font(.footnote).foregroundStyle(m.theme.sub)
+            }
+        }
+    }
+    func chip(_ t: String, _ apply: @escaping () -> Void) -> some View {
+        Button(action: apply) { Text(t).font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 7).background(Color.white.opacity(0.1), in: Capsule()) }
     }
     func preset(_ t: String, _ icon: String, _ apply: @escaping () -> Void) -> some View {
         Button(action: apply) { Label(t, systemImage: icon).font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 7).background(Color.white.opacity(0.1), in: Capsule()) }
