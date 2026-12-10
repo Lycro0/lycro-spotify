@@ -9,6 +9,7 @@ struct APIError: LocalizedError {
     let status: Int
     let body: String
     var errorDescription: String? {
+        if status == 0 { return body }
         if status == 403 { return "Spotify said 403 (forbidden). Your account may not be added to the app's user list, or the app owner needs Premium. \(body.prefix(120))" }
         return "Spotify error \(status): \(body.prefix(160))"
     }
