@@ -307,7 +307,6 @@ extension Array {
         var done = 0
         setProgress(0, albums.count)
         progressNote = "Collecting songs…"
-        func meta(_ al: [String: Any]) -> [String: Any] { ["name": al["name"] ?? "", "release_date": al["release_date"] ?? "", "images": al["images"] ?? []] }
         func report() { setProgress(done, albums.count); progressNote = "\(out.count) songs collected from \(done)/\(albums.count) releases" }
         var useBatch = true
         var rest = albums
@@ -322,7 +321,7 @@ extension Array {
                     guard let aid = al["id"] as? String, let tr = al["tracks"] as? [String: Any] else { continue }
                     var rows = (tr["items"] as? [[String: Any]]) ?? []
                     if let total = tr["total"] as? Int, total > rows.count { rows = (try? await api.pageAll("/albums/\(aid)/tracks")) ?? rows }
-                    let m = meta(al)
+                    let m = albumMeta(al)
                     out += rows.compactMap { r in var o = r; o["album"] = m; return parseTrack(o) }
                 }
                 processed += chunk.count; done = processed; report()
@@ -335,7 +334,7 @@ extension Array {
                 for al in batch {
                     g.addTask {
                         guard let aid = al["id"] as? String else { return [] }
-                        let m = meta(al)
+                        let m = albumMeta(al)
                         let rows = try await api.pageAll("/albums/\(aid)/tracks")
                         return rows.compactMap { r in var o = r; o["album"] = m; return parseTrack(o) }
                     }
@@ -402,4 +401,8 @@ extension Array {
             catch { try await api.send("PUT", "/me/tracks", body: ["ids": c]) }
         }
     }
+}
+
+func albumMeta(_ al: [String: Any]) -> [String: Any] {
+    ["name": al["name"] ?? "", "release_date": al["release_date"] ?? "", "images": al["images"] ?? []]
 }
