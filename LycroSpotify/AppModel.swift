@@ -64,6 +64,7 @@ extension Array {
     /// Runs long work with a busy overlay, reporting success/failure.
     func run(_ title: String, _ work: @escaping () async throws -> String?) {
         Task {
+            hookRateLimit()
             var bg = UIBackgroundTaskIdentifier.invalid
             bg = UIApplication.shared.beginBackgroundTask(withName: "lycro-work") { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
             defer { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) } }
@@ -74,6 +75,9 @@ extension Array {
             busy = nil; progress = nil; progressDone = 0; progressTotal = 0; progressNote = ""
             LiveProgress.shared.end()
         }
+    }
+    func hookRateLimit() {
+        SpotifyAPI.onRateLimit = { [weak self] s in Task { @MainActor in self?.progressNote = "Spotify is rate limiting, waiting \(s)s…" } }
     }
     func setProgress(_ n: Int, _ t: Int) {
         progressDone = n; progressTotal = t
@@ -301,21 +305,43 @@ extension Array {
         let api = self.api
         var out: [Track] = []
         var done = 0
-        for batch in albums.chunks(6) {
+        setProgress(0, albums.count)
+        progressNote = "Collecting songs…"
+        func meta(_ al: [String: Any]) -> [String: Any] { ["name": al["name"] ?? "", "release_date": al["release_date"] ?? "", "images": al["images"] ?? []] }
+        func report() { setProgress(done, albums.count); progressNote = "\(out.count) songs collected from \(done)/\(albums.count) releases" }
+        var useBatch = true
+        var rest = albums
+        // Fast path: 20 releases per request (falls back if Spotify refuses the bulk endpoint).
+        if useBatch {
+            var processed = 0
+            for chunk in albums.chunks(20) {
+                let ids = chunk.compactMap { $0["id"] as? String }
+                guard let j = try? await api.send("GET", "/albums", query: ["ids": ids.joined(separator: ",")]),
+                      let arr = j["albums"] as? [[String: Any]], !arr.isEmpty else { useBatch = false; break }
+                for al in arr {
+                    guard let aid = al["id"] as? String, let tr = al["tracks"] as? [String: Any] else { continue }
+                    var rows = (tr["items"] as? [[String: Any]]) ?? []
+                    if let total = tr["total"] as? Int, total > rows.count { rows = (try? await api.pageAll("/albums/\(aid)/tracks")) ?? rows }
+                    let m = meta(al)
+                    out += rows.compactMap { r in var o = r; o["album"] = m; return parseTrack(o) }
+                }
+                processed += chunk.count; done = processed; report()
+            }
+            if useBatch { rest = [] } else { rest = Array(albums.dropFirst(processed)) }
+        }
+        // Fallback: one request per release, three at a time.
+        for batch in rest.chunks(3) {
             try await withThrowingTaskGroup(of: [Track].self) { g in
                 for al in batch {
                     g.addTask {
                         guard let aid = al["id"] as? String else { return [] }
-                        let meta: [String: Any] = ["name": al["name"] ?? "", "release_date": al["release_date"] ?? "", "images": al["images"] ?? []]
+                        let m = meta(al)
                         let rows = try await api.pageAll("/albums/\(aid)/tracks")
-                        return rows.compactMap { r in var o = r; o["album"] = meta; return parseTrack(o) }
+                        return rows.compactMap { r in var o = r; o["album"] = m; return parseTrack(o) }
                     }
                 }
-                for try await ts in g { out += ts }
+                for try await ts in g { out += ts; done += 1; report() }
             }
-            done += batch.count
-            setProgress(done, albums.count)
-            progressNote = "\(out.count) songs collected from \(done)/\(albums.count) releases"
         }
         progressNote = ""
         out = out.filter { $0.artistIds.contains(a.id) }.sorted { $0.releaseDate < $1.releaseDate }

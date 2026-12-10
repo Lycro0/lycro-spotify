@@ -22,6 +22,8 @@ final class WebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextPr
 }
 
 final class SpotifyAPI {
+    /// Called when Spotify asks us to wait (HTTP 429), with the seconds to wait.
+    static var onRateLimit: ((Int) -> Void)?
     static let redirect = "https://www.lycro.net/spotify/callback/"
     static let scopes = "playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read user-library-modify user-top-read user-read-recently-played"
 
@@ -107,6 +109,7 @@ final class SpotifyAPI {
         let status = http?.statusCode ?? 0
         if status == 429 && attempt < 5 {
             let wait = Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "2") ?? 2
+            Self.onRateLimit?(Int(wait))
             try await Task.sleep(nanoseconds: UInt64((wait + 0.5) * 1_000_000_000))
             return try await send(method, path, query: query, body: body, retry: retry, attempt: attempt + 1)
         }
