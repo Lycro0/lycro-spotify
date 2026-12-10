@@ -229,9 +229,9 @@ extension Array {
         } catch { errorText = error.localizedDescription }
     }
 
-    func loadTracks(_ p: PlaylistInfo) async throws -> [Track] {
+    func loadTracks(_ p: PlaylistInfo, report: Bool = false) async throws -> [Track] {
         let rows: [[String: Any]]
-        let cb: (Int, Int) -> Void = { [weak self] n, t in Task { @MainActor in self?.setProgress(n, t) } }
+        let cb: ((Int, Int) -> Void)? = report ? { [weak self] n, t in Task { @MainActor in self?.setProgress(n, t) } } : nil
         if p.isLiked { rows = try await api.pageAll("/me/tracks", progress: cb) }
         else { rows = try await api.pageAll("/playlists/\(p.id)/items", query: ["additional_types": "track"], progress: cb) }
         var out: [Track] = []
@@ -243,12 +243,12 @@ extension Array {
     }
 
     /// Fetches audio features, popularity and artist genres for tracks we haven't seen yet.
-    func enrichTracks(_ tracks: [Track], features: Bool = true) async {
+    func enrichTracks(_ tracks: [Track], features: Bool = true, report: Bool = false) async {
         if features {
             let ids = Array(Set(tracks.filter { !$0.isLocal && enrich.af[$0.tid] == nil }.map { $0.tid }))
             if !ids.isEmpty {
                 let all = tracks.count, base = max(0, all - ids.count)
-                let r = await Recco.fetch(ids) { [weak self] n, _ in Task { @MainActor in self?.setProgress(base + n, all) } }
+                let r = await Recco.fetch(ids) { [weak self] n, _ in guard report else { return }; Task { @MainActor in self?.setProgress(base + n, all) } }
                 for (k, v) in r.af { enrich.af[k] = v }
                 for (k, v) in r.pop { enrich.pop[k] = v }
             }
@@ -257,7 +257,7 @@ extension Array {
         let aids = Array(Set(tracks.flatMap { $0.artistIds }.filter { enrich.genres[$0] == nil }))
         var adone = 0
         for chunk in aids.chunks(50) {
-            adone += chunk.count; if ids0, !aids.isEmpty { setProgress(Int(Double(adone) / Double(aids.count) * Double(tracks.count)), tracks.count) }
+            adone += chunk.count; if report, ids0, !aids.isEmpty { setProgress(Int(Double(adone) / Double(aids.count) * Double(tracks.count)), tracks.count) }
             if let j = try? await api.send("GET", "/artists", query: ["ids": chunk.joined(separator: ",")]) {
                 for a in (j["artists"] as? [[String: Any]]) ?? [] {
                     if let id = a["id"] as? String { enrich.genres[id] = (a["genres"] as? [String]) ?? [] }
@@ -269,7 +269,7 @@ extension Array {
     func duplicate(_ p: PlaylistInfo) {
         run("Duplicating…") {
             let tracks: [Track]
-            do { tracks = try await self.loadTracks(p) }
+            do { tracks = try await self.loadTracks(p, report: true) }
             catch let e as APIError where e.status == 403 || e.status == 404 {
                 throw APIError(status: 0, body: "Spotify doesn't let apps read “\(p.name)” because it isn't yours. Duplicate it inside the Spotify app instead (… menu → Add to other playlist), then it will show up here as your own.")
             }

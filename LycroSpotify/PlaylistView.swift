@@ -179,7 +179,6 @@ struct PlaylistView: View {
             let t = try await m.loadTracks(playlist)
             if playlist.isLiked { m.setAccent(from: t.first?.image) }
             original = t; working = t; loaded = true
-            m.progress = nil
             await m.enrichTracks(t)
         } catch { m.errorText = error.localizedDescription; loaded = true }
     }
@@ -192,7 +191,7 @@ struct PlaylistView: View {
         }
         lastKey = lv.first?.key ?? .title
         m.run("Sorting…") {
-            await m.enrichTracks(working)
+            await m.enrichTracks(working, report: true)
             working = Tools.sort(working, levels: lv, e: m.enrich)
             return nil
         }
@@ -200,7 +199,7 @@ struct PlaylistView: View {
     func applyFilter() {
         let c = criteria
         m.run("Filtering…") {
-            await m.enrichTracks(working)
+            await m.enrichTracks(working, report: true)
             working = Tools.filter(working, c, e: m.enrich)
             return "\(working.count) songs match"
         }
@@ -224,7 +223,7 @@ struct PlaylistView: View {
     }
     func exportCSV() {
         m.run("Preparing CSV…") {
-            await m.enrichTracks(working)
+            await m.enrichTracks(working, report: true)
             let safe = playlist.name.replacingOccurrences(of: "/", with: "-")
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe).csv")
             try Tools.csv(working, e: m.enrich).write(to: url, atomically: true, encoding: .utf8)

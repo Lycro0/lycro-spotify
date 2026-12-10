@@ -171,7 +171,7 @@ struct CombineSheet: View {
         dismiss()
         m.run("Building playlist…") {
             var lists: [[Track]] = []
-            for id in ids { if let p = m.playlists.first(where: { $0.id == id }) { lists.append(try await m.loadTracks(p)) } }
+            for id in ids { if let p = m.playlists.first(where: { $0.id == id }) { lists.append(try await m.loadTracks(p, report: true)) } }
             var out: [Track]
             switch op {
             case .merge: out = Tools.union(lists, dedupe: dedupe)
