@@ -22,9 +22,31 @@ final class WebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextPr
     }
 }
 
+/// Paces every Spotify request: at most `perMinute` in any rolling 60 s window, and never faster than `spacing`.
+actor RateGate {
+    static let shared = RateGate()
+    private let perMinute = 90
+    private let spacing: TimeInterval = 0.3
+    private var stamps: [Date] = []
+    private var last = Date.distantPast
+    func wait(onWait: (@Sendable (Int) -> Void)? = nil) async throws {
+        while true {
+            let now = Date()
+            stamps.removeAll { now.timeIntervalSince($0) >= 60 }
+            var delay = max(0, spacing - now.timeIntervalSince(last))
+            if stamps.count >= perMinute, let oldest = stamps.first { delay = max(delay, 60 - now.timeIntervalSince(oldest) + 0.05) }
+            if delay <= 0 { break }
+            if delay > 1.5 { onWait?(Int(delay.rounded(.up))) }
+            try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        }
+        let t = Date(); stamps.append(t); last = t
+    }
+}
+
 final class SpotifyAPI {
     /// Called when Spotify asks us to wait (HTTP 429), with the seconds to wait.
     static var onRateLimit: ((Int) -> Void)?
+    static var onPacing: (@Sendable (Int) -> Void)?
     /// While set in the future, Spotify has locked this app out (HTTP 429 with a long Retry-After).
     static var blockedUntil: Date?
     static var blockedClient = ""
@@ -105,6 +127,7 @@ final class SpotifyAPI {
     @discardableResult
     func send(_ method: String, _ path: String, query: [String: String] = [:], body: Any? = nil, retry: Bool = true, attempt: Int = 0) async throws -> [String: Any] {
         if let u = Self.blockedUntil, Self.blockedClient == clientId { if u > Date() { throw APIError(status: 0, body: Self.lockoutText(u)) } else { Self.blockedUntil = nil } }
+        try await RateGate.shared.wait { s in Self.onPacing?(s) }
         if let t = tokens, t.expires < Date().addingTimeInterval(60) { try await refresh() }
         guard let tok = tokens?.access else { throw APIError(status: 401, body: "Not signed in") }
         var c = URLComponents(string: path.hasPrefix("http") ? path : "https://api.spotify.com/v1" + path)!

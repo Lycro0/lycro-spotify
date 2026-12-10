@@ -85,6 +85,7 @@ extension Array {
     }
     func cancel(_ id: UUID) { jobs.first(where: { $0.id == id })?.task?.cancel() }
     func hookRateLimit() {
+        SpotifyAPI.onPacing = { [weak self] s in Task { @MainActor in self?.setNote("Pacing requests to stay under Spotify's limit (\(s)s)…") } }
         SpotifyAPI.onRateLimit = { [weak self] s in Task { @MainActor in self?.setNote("Spotify is rate limiting, waiting \(s)s…") } }
     }
     func setProgress(_ n: Int, _ t: Int) {
