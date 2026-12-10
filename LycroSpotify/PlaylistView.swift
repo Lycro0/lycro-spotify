@@ -148,7 +148,9 @@ struct PlaylistView: View {
         let f = m.enrich.af[t.tid]
         func pct(_ v: Double?) -> String { v.map { "\(Int(($0 * 100).rounded()))%" } ?? "–" }
         switch lastKey {
-        case .dateAdded: return String(t.addedAt.prefix(10))
+        case .dateAdded:
+            if let h = m.enrich.history { return h.stat(for: t).map { HistoryIndex.day($0.first) } ?? "never" }
+            return String(t.addedAt.prefix(10))
         case .firstListened: return m.enrich.history?.stat(for: t).map { HistoryIndex.day($0.first) } ?? "never"
         case .lastListened: return m.enrich.history?.stat(for: t).map { HistoryIndex.day($0.last) } ?? "never"
         case .playCount: return m.enrich.history?.stat(for: t).map { "\($0.plays)×" } ?? "never"
