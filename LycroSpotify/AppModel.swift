@@ -25,6 +25,7 @@ extension Array {
     @Published var enrich = Enrichment()
     @Published var busy: String?
     @Published var progress: Double?
+    @Published var busyMinimized = false
     @Published var progressDone = 0
     @Published var progressTotal = 0
     @Published var artistTarget: ArtistRef?
@@ -62,7 +63,10 @@ extension Array {
     /// Runs long work with a busy overlay, reporting success/failure.
     func run(_ title: String, _ work: @escaping () async throws -> String?) {
         Task {
-            busy = title; progress = nil; progressDone = 0; progressTotal = 0
+            var bg = UIBackgroundTaskIdentifier.invalid
+            bg = UIApplication.shared.beginBackgroundTask(withName: "lycro-work") { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
+            defer { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) } }
+            busy = title; progress = nil; progressDone = 0; progressTotal = 0; busyMinimized = false
             do { if let msg = try await work() { say(msg) }; buzz(true) }
             catch { errorText = error.localizedDescription; buzz(false) }
             busy = nil; progress = nil; progressDone = 0; progressTotal = 0

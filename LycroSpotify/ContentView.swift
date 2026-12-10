@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var m: AppModel
+    @State private var tab = 0
     var body: some View {
         let t = m.theme
         ZStack {
@@ -10,26 +11,15 @@ struct ContentView: View {
             if !m.signedIn {
                 SetupView()
             } else {
-                TabView {
-                    LibraryView().tabItem { Label("Library", systemImage: "music.note.list") }
-                    DiscoverView().tabItem { Label("Discover", systemImage: "sparkles") }
-                    ArtistsView().tabItem { Label("Artists", systemImage: "music.mic") }
-                    StatsView().tabItem { Label("Stats", systemImage: "chart.bar.fill") }
-                    SettingsView().tabItem { Label("Settings", systemImage: "gearshape.fill") }
+                TabView(selection: $tab) {
+                    LibraryView().tabItem { Label("Library", systemImage: "music.note.list") }.tag(0)
+                    DiscoverView().tabItem { Label("Discover", systemImage: "sparkles") }.tag(1)
+                    ArtistsView().tabItem { Label("Artists", systemImage: "music.mic") }.tag(2)
+                    StatsView().tabItem { Label("Stats", systemImage: "chart.bar.fill") }.tag(3)
+                    SettingsView().tabItem { Label("Settings", systemImage: "gearshape.fill") }.tag(4)
                 }
             }
-            if let b = m.busy {
-                VStack(spacing: 10) {
-                    ProgressView().controlSize(.large)
-                    Text(b).font(.subheadline.weight(.semibold))
-                    if m.progressTotal > 0 {
-                        Text("\(m.progressDone)/\(m.progressTotal)").font(.footnote.monospacedDigit()).foregroundStyle(t.sub)
-                    }
-                    if let p = m.progress { ProgressView(value: p).frame(width: 150) }
-                }
-                .padding(22).frame(minWidth: 190).glass(22)
-                .transition(.opacity)
-            }
+            BusyOverlay()
             VStack {
                 Spacer()
                 if let s = m.toast {
@@ -45,6 +35,7 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: m.busy)
         .animation(.easeInOut(duration: 0.2), value: m.toast)
+        .onChange(of: tab) { _ in if m.busy != nil { m.busyMinimized = true } }
         .alert("Something went wrong", isPresented: Binding(get: { m.errorText != nil }, set: { if !$0 { m.errorText = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(m.errorText ?? "") }

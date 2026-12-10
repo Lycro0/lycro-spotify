@@ -60,6 +60,12 @@ enum Tools {
                     return lv.ascending ? xx < yy : xx > yy
                 } else {
                     let x = num(a.element, lv.key), y = num(b.element, lv.key)
+                    if x == nil && y == nil && lv.key.needsHistory {
+                        // songs missing from the streaming history: keep them in the order they were added
+                        let da = a.element.addedAt, db = b.element.addedAt
+                        if da != db && !da.isEmpty && !db.isEmpty { return da < db }
+                        continue
+                    }
                     if x == y { continue }
                     guard let xx = x else { return false }
                     guard let yy = y else { return true }
