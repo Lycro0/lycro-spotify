@@ -342,7 +342,7 @@ extension Array {
             if useBatch { rest = [] } else { rest = Array(albums.dropFirst(processed)) }
         }
         // Fallback: one request per release, three at a time.
-        for batch in rest.chunks(3) {
+        for batch in rest.chunks(2) {
             try Task.checkCancellation()
             try await withThrowingTaskGroup(of: [Track].self) { g in
                 for al in batch {
