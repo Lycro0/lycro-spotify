@@ -120,18 +120,29 @@ final class SpotifyAPI {
     }
 
     /// Pages through a list endpoint, calling `progress` with the running count.
+    private var limitFor: [String: Int] = [:]
+    /// Pages through a list endpoint, calling `progress` with the running count.
+    /// Falls back to smaller page sizes when Spotify answers "Invalid limit" for an endpoint.
     func pageAll(_ path: String, query: [String: String] = [:], progress: ((Int, Int) -> Void)? = nil) async throws -> [[String: Any]] {
+        let kind = path.split(separator: "/").filter { !$0.contains(where: { $0.isNumber }) || $0.count < 8 }.joined(separator: "/")
+        let sizes = [50, 20, 10, 5]
         var out: [[String: Any]] = []
         var offset = 0
         while true {
-            var q = query; q["limit"] = "50"; q["offset"] = String(offset)
-            let j = try await send("GET", path, query: q)
-            let items = (j["items"] as? [[String: Any]]) ?? []
+            var j: [String: Any]? = nil
+            var lastErr: Error?
+            for size in sizes where size <= (limitFor[kind] ?? 50) {
+                var q = query; q["limit"] = String(size); q["offset"] = String(offset)
+                do { j = try await send("GET", path, query: q); limitFor[kind] = size; break }
+                catch let e as APIError where e.status == 400 && e.body.contains("limit") { lastErr = e; continue }
+            }
+            guard let page = j else { throw lastErr ?? APIError(status: 400, body: "Invalid limit") }
+            let items = (page["items"] as? [[String: Any]]) ?? []
             out += items
-            let total = (j["total"] as? Int) ?? out.count
+            let total = (page["total"] as? Int) ?? out.count
             progress?(out.count, total)
-            if items.isEmpty || out.count >= total || (j["next"] as? String) == nil { break }
-            offset += max(items.count, 1)
+            if items.isEmpty || out.count >= total || (page["next"] as? String) == nil { break }
+            offset += items.count
         }
         return out
     }
