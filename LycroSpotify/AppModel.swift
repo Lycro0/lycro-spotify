@@ -67,14 +67,17 @@ extension Array {
             bg = UIApplication.shared.beginBackgroundTask(withName: "lycro-work") { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
             defer { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) } }
             busy = title; progress = nil; progressDone = 0; progressTotal = 0; busyMinimized = false
+            LiveProgress.shared.start(title)
             do { if let msg = try await work() { say(msg) }; buzz(true) }
             catch { errorText = error.localizedDescription; buzz(false) }
             busy = nil; progress = nil; progressDone = 0; progressTotal = 0
+            LiveProgress.shared.end()
         }
     }
     func setProgress(_ n: Int, _ t: Int) {
         progressDone = n; progressTotal = t
         progress = t > 0 ? min(1, Double(n) / Double(t)) : nil
+        LiveProgress.shared.update(busy ?? "Working…", n, t)
     }
     func setAccent(from urlString: String?) {
         guard let s = urlString, let u = URL(string: s) else { return }

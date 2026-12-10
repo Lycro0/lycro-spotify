@@ -4,3 +4,4 @@ Config/Info.plist
 Payload/
 *.ipa
 LycroSpotify/Assets.xcassets/AppIcon.appiconset/icon.png
+Config/WidgetInfo.plist
