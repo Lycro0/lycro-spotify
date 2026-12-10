@@ -17,44 +17,66 @@ struct BarsArt: View {
 
 struct IntroView: View {
     var done: () -> Void
-    @State private var shrunk = false
-    @State private var gone = false
+    @State private var grown = false
     @State private var word = false
-    @State private var art = false
+    @State private var spread = false
+    @State private var open = false
     @State private var finished = false
+    private let ink = Color(red: 0.13, green: 0.11, blue: 0.08)
+    private let hs: [CGFloat] = [0.22, 0.34, 0.46, 0.58, 0.70]
 
     var body: some View {
         GeometryReader { g in
+            let w = g.size.width, h = g.size.height
             let yellow = LinearGradient(colors: [Color(red: 1, green: 0.93, blue: 0.55), Color(red: 0.99, green: 0.80, blue: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
             ZStack {
-                Color(red: 1, green: 0.93, blue: 0.55).opacity(shrunk ? 0 : 1).ignoresSafeArea()
-                ZStack {
-                    RoundedRectangle(cornerRadius: shrunk ? 44 : 0, style: .continuous).fill(yellow)
-                    BarsArt().frame(width: shrunk ? 140 : min(g.size.width, 420), height: shrunk ? 140 : min(g.size.width, 420)).opacity(art ? 1 : 0)
+                // two halves of one full-screen yellow sheet that slide apart
+                HStack(spacing: 0) {
+                    yellow.frame(width: w / 2 + 1, height: h).offset(x: open ? -w * 0.55 : 0)
+                    yellow.frame(width: w / 2 + 1, height: h).offset(x: open ? w * 0.55 : 0)
                 }
-                .frame(width: shrunk ? 180 : g.size.width, height: shrunk ? 180 : g.size.height)
-                .scaleEffect(gone ? 1.25 : 1)
-                .opacity(gone ? 0 : 1)
-                .ignoresSafeArea()
+                .frame(width: w, height: h)
+                .overlay(
+                    // the sheet is one gradient: draw it once full-size behind the halves until they part
+                    yellow.frame(width: w, height: h).opacity(open ? 0 : 1)
+                )
+                // bars: grow in, then fly outward from the centre
+                ForEach(0..<5, id: \.self) { i in
+                    let bw = min(w, 420) * 0.094
+                    let gap = min(w, 420) * 0.055
+                    let x = CGFloat(i - 2) * (bw + gap)
+                    let bh = min(w, 420) * hs[i] * (grown ? 1 : 0.02)
+                    Capsule().fill(ink)
+                        .frame(width: bw, height: bh)
+                        .offset(x: spread ? x * 7 : x, y: spread ? (i % 2 == 0 ? -h * 0.15 : h * 0.15) : 0)
+                        .scaleEffect(y: spread ? 3.5 : 1)
+                        .opacity(spread ? 0 : 1)
+                        .animation(.spring(response: 0.7, dampingFraction: 0.7).delay(Double(i) * 0.07), value: grown)
+                        .animation(.easeIn(duration: 0.65).delay(Double(abs(i - 2)) * 0.04), value: spread)
+                }
+                .frame(width: w, height: h)
                 Text("L Y C R O").font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color(red: 0.13, green: 0.11, blue: 0.08))
-                    .opacity(word && !shrunk ? 1 : 0)
-                    .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 56)
+                    .foregroundStyle(ink)
+                    .opacity(word && !spread ? 1 : 0)
+                    .frame(width: w, height: h, alignment: .bottom).padding(.bottom, 0)
+                    .offset(y: -80)
             }
+            .frame(width: w, height: h)
         }
+        .ignoresSafeArea()
         .contentShape(Rectangle())
         .onTapGesture { finish() }
         .task {
-            withAnimation(.easeOut(duration: 0.5)) { art = true }
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            withAnimation(.easeOut(duration: 0.6)) { word = true }
-            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            grown = true
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            withAnimation(.easeOut(duration: 0.5)) { word = true }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !finished else { return }
-            withAnimation(.easeInOut(duration: 0.8)) { shrunk = true }
-            try? await Task.sleep(nanoseconds: 800_000_000)
+            spread = true
+            try? await Task.sleep(nanoseconds: 250_000_000)
             guard !finished else { return }
-            withAnimation(.easeIn(duration: 0.45)) { gone = true }
-            try? await Task.sleep(nanoseconds: 450_000_000)
+            withAnimation(.easeInOut(duration: 0.7)) { open = true }
+            try? await Task.sleep(nanoseconds: 750_000_000)
             finish()
         }
     }
