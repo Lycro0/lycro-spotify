@@ -27,6 +27,7 @@ final class SpotifyAPI {
     static var onRateLimit: ((Int) -> Void)?
     /// While set in the future, Spotify has locked this app out (HTTP 429 with a long Retry-After).
     static var blockedUntil: Date?
+    static var blockedClient = ""
     static func lockoutText(_ until: Date) -> String {
         let s = max(0, Int(until.timeIntervalSinceNow)), h = s / 3600, m = (s % 3600) / 60
         return "Spotify has temporarily blocked this app for making too many requests. It will work again in about \(h > 0 ? "\(h)h " : "")\(m)m. Nothing is broken; just wait it out (the website and other apps on the same Client ID share this limit)."
@@ -34,7 +35,7 @@ final class SpotifyAPI {
     static let redirect = "https://www.lycro.net/spotify/callback/"
     static let scopes = "playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read user-library-modify user-top-read user-read-recently-played"
 
-    var clientId = ""
+    var clientId = "" { didSet { if clientId != oldValue { Self.blockedUntil = nil; Self.blockedClient = "" } } }
     var tokens: Tokens? {
         didSet {
             if let t = tokens, let d = try? JSONEncoder().encode(t) { UserDefaults.standard.set(d, forKey: "tokens") }
@@ -103,7 +104,7 @@ final class SpotifyAPI {
     // MARK: requests
     @discardableResult
     func send(_ method: String, _ path: String, query: [String: String] = [:], body: Any? = nil, retry: Bool = true, attempt: Int = 0) async throws -> [String: Any] {
-        if let u = Self.blockedUntil { if u > Date() { throw APIError(status: 0, body: Self.lockoutText(u)) } else { Self.blockedUntil = nil } }
+        if let u = Self.blockedUntil, Self.blockedClient == clientId { if u > Date() { throw APIError(status: 0, body: Self.lockoutText(u)) } else { Self.blockedUntil = nil } }
         if let t = tokens, t.expires < Date().addingTimeInterval(60) { try await refresh() }
         guard let tok = tokens?.access else { throw APIError(status: 401, body: "Not signed in") }
         var c = URLComponents(string: path.hasPrefix("http") ? path : "https://api.spotify.com/v1" + path)!
@@ -117,7 +118,7 @@ final class SpotifyAPI {
         let status = http?.statusCode ?? 0
         if status == 429 && attempt < 5 {
             let wait = Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "2") ?? 2
-            if wait > 60 { let u = Date().addingTimeInterval(wait); Self.blockedUntil = u; throw APIError(status: 0, body: Self.lockoutText(u)) }
+            if wait > 60 { let u = Date().addingTimeInterval(wait); Self.blockedUntil = u; Self.blockedClient = clientId; throw APIError(status: 0, body: Self.lockoutText(u)) }
             Self.onRateLimit?(Int(wait))
             try await Task.sleep(nanoseconds: UInt64((wait + 0.5) * 1_000_000_000))
             return try await send(method, path, query: query, body: body, retry: retry, attempt: attempt + 1)
