@@ -27,9 +27,14 @@ struct BusyOverlay: View {
                         .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { m.busyMinimized = false } }
                         .transition(.scale.combined(with: .opacity))
                 } else {
-                    card(b)
-                        .position(x: g.size.width / 2, y: g.size.height / 2)
-                        .transition(.opacity)
+                    ZStack {
+                        // shield: blocks taps reaching the screen behind; tapping it minimises
+                        Color.black.opacity(0.25).ignoresSafeArea().contentShape(Rectangle())
+                            .onTapGesture { m.busyMinimized = true }
+                        card(b)
+                    }
+                    .frame(width: g.size.width, height: g.size.height)
+                    .transition(.opacity)
                 }
             }
         }
@@ -57,10 +62,11 @@ struct BusyOverlay: View {
                 Text("\(m.progressDone)/\(m.progressTotal)").font(.footnote.monospacedDigit()).foregroundStyle(m.theme.sub)
             }
             if let p = m.progress { ProgressView(value: p).frame(width: 150) }
-            Button { m.busyMinimized = true } label: {
-                Text("Minimise").font(.caption.weight(.semibold)).foregroundStyle(m.theme.sub)
-            }.padding(.top, 2)
+            Text("Minimise").font(.caption.weight(.semibold)).foregroundStyle(m.theme.sub)
+                .frame(maxWidth: .infinity).padding(.vertical, 12)
         }
-        .padding(22).frame(minWidth: 190).glass(22)
+        .padding(22).frame(minWidth: 220).glass(22)
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onTapGesture { m.busyMinimized = true }
     }
 }

@@ -242,7 +242,8 @@ extension Array {
         if features {
             let ids = Array(Set(tracks.filter { !$0.isLocal && enrich.af[$0.tid] == nil }.map { $0.tid }))
             if !ids.isEmpty {
-                let r = await Recco.fetch(ids) { [weak self] n, t in Task { @MainActor in self?.setProgress(n, t) } }
+                let all = tracks.count, base = max(0, all - ids.count)
+                let r = await Recco.fetch(ids) { [weak self] n, _ in Task { @MainActor in self?.setProgress(base + n, all) } }
                 for (k, v) in r.af { enrich.af[k] = v }
                 for (k, v) in r.pop { enrich.pop[k] = v }
             }
@@ -251,7 +252,7 @@ extension Array {
         let aids = Array(Set(tracks.flatMap { $0.artistIds }.filter { enrich.genres[$0] == nil }))
         var adone = 0
         for chunk in aids.chunks(50) {
-            adone += chunk.count; if ids0 { setProgress(adone, aids.count) }
+            adone += chunk.count; if ids0, !aids.isEmpty { setProgress(Int(Double(adone) / Double(aids.count) * Double(tracks.count)), tracks.count) }
             if let j = try? await api.send("GET", "/artists", query: ["ids": chunk.joined(separator: ",")]) {
                 for a in (j["artists"] as? [[String: Any]]) ?? [] {
                     if let id = a["id"] as? String { enrich.genres[id] = (a["genres"] as? [String]) ?? [] }
