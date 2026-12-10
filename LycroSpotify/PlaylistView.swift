@@ -19,6 +19,7 @@ struct PlaylistView: View {
     @State private var newName = ""
     @State private var share: ShareItem?
     @State private var search = ""
+    @State private var tapped: Track?
 
     var dirty: Bool { working.map { $0.id } != original.map { $0.id } }
     var canModify: Bool { !playlist.isLiked && (playlist.ownerId == m.meId || playlist.collaborative) }
@@ -35,7 +36,8 @@ struct PlaylistView: View {
                         ForEach(shown) { t in
                             TrackRow(track: t, detail: metric(t), selected: selecting ? selected.contains(t.id) : nil)
                                 .padding(.horizontal, 16).padding(.vertical, 6)
-                                .onTapGesture { if selecting { if selected.contains(t.id) { selected.remove(t.id) } else { selected.insert(t.id) } } }
+                                .contentShape(Rectangle())
+                                .onTapGesture { if selecting { if selected.contains(t.id) { selected.remove(t.id) } else { selected.insert(t.id) } } else { tapped = t } }
                         }
                     }
                 }
@@ -60,6 +62,15 @@ struct PlaylistView: View {
             }
             .presentationDetents([.medium, .large])
             .environmentObject(m)
+        }
+        .confirmationDialog(tapped?.name ?? "", isPresented: Binding(get: { tapped != nil }, set: { if !$0 { tapped = nil } }), titleVisibility: .visible) {
+            if let t = tapped {
+                ForEach(Array(zip(t.artistIds, t.artists)), id: \.0) { id, name in
+                    Button("Create playlist of all songs by \(name)") { m.artistTarget = ArtistRef(id: id, name: name, image: nil) }
+                }
+                if let u = t.spotifyURL { Button("Open in Spotify") { UIApplication.shared.open(u) } }
+            }
+            Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $share) { item in
             VStack(spacing: 16) {

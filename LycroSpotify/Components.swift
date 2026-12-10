@@ -68,6 +68,9 @@ struct TrackRow: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
+            ForEach(Array(zip(track.artistIds, track.artists)), id: \.0) { id, name in
+                Button { m.artistTarget = ArtistRef(id: id, name: name, image: nil) } label: { Label("All songs by \(name)…", systemImage: "person.crop.circle.badge.plus") }
+            }
             if let u = track.spotifyURL { Link(destination: u) { Label("Open in Spotify", systemImage: "arrow.up.right.square") } }
             if let y = track.youtubeURL { Link(destination: y) { Label("Search on YouTube Music", systemImage: "play.rectangle") } }
         }

@@ -25,6 +25,9 @@ extension Array {
     @Published var enrich = Enrichment()
     @Published var busy: String?
     @Published var progress: Double?
+    @Published var progressDone = 0
+    @Published var progressTotal = 0
+    @Published var artistTarget: ArtistRef?
     @Published var toast: String?
     @Published var errorText: String?
     @Published var importLog = ""
@@ -59,11 +62,15 @@ extension Array {
     /// Runs long work with a busy overlay, reporting success/failure.
     func run(_ title: String, _ work: @escaping () async throws -> String?) {
         Task {
-            busy = title; progress = nil
+            busy = title; progress = nil; progressDone = 0; progressTotal = 0
             do { if let msg = try await work() { say(msg) }; buzz(true) }
             catch { errorText = error.localizedDescription; buzz(false) }
-            busy = nil; progress = nil
+            busy = nil; progress = nil; progressDone = 0; progressTotal = 0
         }
+    }
+    func setProgress(_ n: Int, _ t: Int) {
+        progressDone = n; progressTotal = t
+        progress = t > 0 ? min(1, Double(n) / Double(t)) : nil
     }
     func setAccent(from urlString: String?) {
         guard let s = urlString, let u = URL(string: s) else { return }
@@ -190,7 +197,7 @@ extension Array {
 
     func loadTracks(_ p: PlaylistInfo) async throws -> [Track] {
         let rows: [[String: Any]]
-        let cb: (Int, Int) -> Void = { [weak self] n, t in Task { @MainActor in self?.progress = t > 0 ? Double(n) / Double(t) : nil } }
+        let cb: (Int, Int) -> Void = { [weak self] n, t in Task { @MainActor in self?.setProgress(n, t) } }
         if p.isLiked { rows = try await api.pageAll("/me/tracks", progress: cb) }
         else { rows = try await api.pageAll("/playlists/\(p.id)/items", query: ["additional_types": "track"], progress: cb) }
         var out: [Track] = []
@@ -206,19 +213,73 @@ extension Array {
         if features {
             let ids = Array(Set(tracks.filter { !$0.isLocal && enrich.af[$0.tid] == nil }.map { $0.tid }))
             if !ids.isEmpty {
-                let r = await Recco.fetch(ids)
+                let r = await Recco.fetch(ids) { [weak self] n, t in Task { @MainActor in self?.setProgress(n, t) } }
                 for (k, v) in r.af { enrich.af[k] = v }
                 for (k, v) in r.pop { enrich.pop[k] = v }
             }
         }
+        let ids0 = tracks.allSatisfy { enrich.af[$0.tid] != nil || $0.isLocal }
         let aids = Array(Set(tracks.flatMap { $0.artistIds }.filter { enrich.genres[$0] == nil }))
+        var adone = 0
         for chunk in aids.chunks(50) {
+            adone += chunk.count; if ids0 { setProgress(adone, aids.count) }
             if let j = try? await api.send("GET", "/artists", query: ["ids": chunk.joined(separator: ",")]) {
                 for a in (j["artists"] as? [[String: Any]]) ?? [] {
                     if let id = a["id"] as? String { enrich.genres[id] = (a["genres"] as? [String]) ?? [] }
                 }
             }
         }
+    }
+
+    // MARK: artists
+    func searchArtists(_ q: String) async throws -> [ArtistRef] {
+        let j = try await api.send("GET", "/search", query: ["q": q, "type": "artist", "limit": "10"])
+        let items = ((j["artists"] as? [String: Any])?["items"] as? [[String: Any]]) ?? []
+        return items.compactMap { o in
+            guard let id = o["id"] as? String, let n = o["name"] as? String else { return nil }
+            let imgs = o["images"] as? [[String: Any]]
+            return ArtistRef(id: id, name: n, image: (imgs?.last?["url"] as? String) ?? (imgs?.first?["url"] as? String))
+        }
+    }
+    func artistImage(_ id: String) async -> String? {
+        guard let j = try? await api.send("GET", "/artists/\(id)") else { return nil }
+        let imgs = j["images"] as? [[String: Any]]
+        return (imgs?.last?["url"] as? String) ?? (imgs?.first?["url"] as? String)
+    }
+    /// Every song by an artist. `everything` also includes features (appears on) and compilations.
+    func artistTracks(_ a: ArtistRef, everything: Bool, dedupe: Bool) async throws -> [Track] {
+        setProgress(0, 0)
+        let groups = everything ? "album,single,appears_on,compilation" : "album,single"
+        let albums = try await api.pageAll("/artists/\(a.id)/albums", query: ["include_groups": groups])
+        let api = self.api
+        var out: [Track] = []
+        var done = 0
+        for batch in albums.chunks(6) {
+            try await withThrowingTaskGroup(of: [Track].self) { g in
+                for al in batch {
+                    g.addTask {
+                        guard let aid = al["id"] as? String else { return [] }
+                        let meta: [String: Any] = ["name": al["name"] ?? "", "release_date": al["release_date"] ?? "", "images": al["images"] ?? []]
+                        let rows = try await api.pageAll("/albums/\(aid)/tracks")
+                        return rows.compactMap { r in var o = r; o["album"] = meta; return parseTrack(o) }
+                    }
+                }
+                for try await ts in g { out += ts }
+            }
+            done += batch.count
+            setProgress(done, albums.count)
+        }
+        out = out.filter { $0.artistIds.contains(a.id) }.sorted { $0.releaseDate < $1.releaseDate }
+        var seen = Set<String>()
+        out = out.filter { t in
+            if !seen.insert(t.uri).inserted { return false }
+            guard dedupe else { return true }
+            var n = t.name.lowercased()
+            if let r = n.range(of: " - ") { n = String(n[..<r.lowerBound]) }
+            while let o = n.firstIndex(of: "("), let c = n[o...].firstIndex(of: ")") { n.removeSubrange(o...c) }
+            return seen.insert("n|" + n.trimmingCharacters(in: .whitespaces) + "|" + t.primaryArtist.lowercased()).inserted
+        }
+        return out
     }
 
     // MARK: writing
@@ -229,7 +290,8 @@ extension Array {
         return id
     }
     func addUris(_ id: String, _ uris: [String]) async throws {
-        for c in uris.chunks(100) { try await api.send("POST", "/playlists/\(id)/items", body: ["uris": c]) }
+        var n = 0
+        for c in uris.chunks(100) { try await api.send("POST", "/playlists/\(id)/items", body: ["uris": c]); n += c.count; setProgress(n, uris.count) }
     }
     func rewrite(_ p: PlaylistInfo, with tracks: [Track]) async throws {
         let uris = tracks.filter { !$0.isLocal }.map { $0.uri }
@@ -246,7 +308,7 @@ extension Array {
             try await api.send("PUT", "/playlists/\(p.id)/items", body: ["range_start": j, "insert_before": i, "range_length": 1])
             let u = cur.remove(at: j); cur.insert(u, at: i)
             moves += 1
-            progress = Double(i) / Double(max(want.count, 1))
+            setProgress(i, want.count)
         }
     }
     /// Saves `working` back to the playlist: moves only if the same tracks, otherwise rewrites.

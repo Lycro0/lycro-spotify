@@ -13,16 +13,21 @@ struct ContentView: View {
                 TabView {
                     LibraryView().tabItem { Label("Library", systemImage: "music.note.list") }
                     DiscoverView().tabItem { Label("Discover", systemImage: "sparkles") }
+                    ArtistsView().tabItem { Label("Artists", systemImage: "music.mic") }
                     StatsView().tabItem { Label("Stats", systemImage: "chart.bar.fill") }
                     SettingsView().tabItem { Label("Settings", systemImage: "gearshape.fill") }
                 }
             }
             if let b = m.busy {
                 VStack(spacing: 10) {
-                    if let p = m.progress { ProgressView(value: p).frame(width: 160) } else { ProgressView() }
+                    ProgressView().controlSize(.large)
                     Text(b).font(.subheadline.weight(.semibold))
+                    if m.progressTotal > 0 {
+                        Text("\(m.progressDone)/\(m.progressTotal)").font(.footnote.monospacedDigit()).foregroundStyle(t.sub)
+                    }
+                    if let p = m.progress { ProgressView(value: p).frame(width: 150) }
                 }
-                .padding(22).glass(22)
+                .padding(22).frame(minWidth: 190).glass(22)
                 .transition(.opacity)
             }
             VStack {
@@ -35,6 +40,9 @@ struct ContentView: View {
         }
         .foregroundStyle(t.text)
         .tint(t.accent)
+        .sheet(item: $m.artistTarget) { a in
+            ArtistSheet(artist: a).environmentObject(m).presentationDetents([.medium, .large])
+        }
         .animation(.easeInOut(duration: 0.2), value: m.busy)
         .animation(.easeInOut(duration: 0.2), value: m.toast)
         .alert("Something went wrong", isPresented: Binding(get: { m.errorText != nil }, set: { if !$0 { m.errorText = nil } })) {

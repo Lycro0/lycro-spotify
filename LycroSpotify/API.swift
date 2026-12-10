@@ -131,7 +131,7 @@ final class SpotifyAPI {
             let total = (j["total"] as? Int) ?? out.count
             progress?(out.count, total)
             if items.isEmpty || out.count >= total || (j["next"] as? String) == nil { break }
-            offset += 50
+            offset += max(items.count, 1)
         }
         return out
     }
@@ -176,10 +176,11 @@ enum Recco {
         return h.split(separator: "/").last.map { String($0.split(separator: "?").first ?? "") }
     }
 
-    static func fetch(_ ids: [String]) async -> (af: [String: AF], pop: [String: Int]) {
+    static func fetch(_ ids: [String], progress: ((Int, Int) -> Void)? = nil) async -> (af: [String: AF], pop: [String: Int]) {
         var af: [String: AF] = [:], pop: [String: Int] = [:]
         for chunk in stride(from: 0, to: ids.count, by: 40).map({ Array(ids[$0..<min($0 + 40, ids.count)]) }) {
             let joined = chunk.joined(separator: ",")
+            defer { progress?(min(ids.count, (ids.firstIndex(of: chunk[0]) ?? 0) + chunk.count), ids.count) }
             if let j = try? await get("/audio-features", ["ids": joined]), let arr = j["content"] as? [[String: Any]] {
                 for o in arr {
                     guard let id = spotifyId(o["href"] as? String) else { continue }

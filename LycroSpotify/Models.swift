@@ -133,3 +133,9 @@ struct Rec: Identifiable, Hashable {
     var title: String
     var artist: String
 }
+
+struct ArtistRef: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var image: String?
+}
