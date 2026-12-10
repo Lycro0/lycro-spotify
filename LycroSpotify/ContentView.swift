@@ -83,7 +83,7 @@ struct LibraryView: View {
                 LazyVStack(spacing: 10) {
                     ForEach(shown) { p in
                         if p.readable || p.isLiked {
-                            NavigationLink(value: p) { row(p) }.buttonStyle(.plain)
+                            NavigationLink(value: p) { row(p).contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous)) }.buttonStyle(.plain)
                         } else { row(p).opacity(0.45) }
                     }
                     if m.playlists.contains(where: { !$0.readable }) {
@@ -111,7 +111,7 @@ struct LibraryView: View {
             }
             Spacer()
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(m.theme.sub)
-        }.padding(10).glass(18)
+        }.padding(10).glass(18).contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -138,7 +138,7 @@ struct CombineSheet: View {
                             Text(p.name).lineLimit(1)
                             Spacer(); Text("\(p.total)").foregroundStyle(m.theme.sub)
                         }
-                        .padding(10).glass(12)
+                        .padding(10).glass(12).contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .onTapGesture { if let i = idx { picked.remove(at: i) } else { picked.append(p.id) } }
                     }
                 }.padding(16)
