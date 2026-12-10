@@ -62,10 +62,11 @@ struct BusyOverlay: View {
                 Text("\(m.progressDone)/\(m.progressTotal)").font(.footnote.monospacedDigit()).foregroundStyle(m.theme.sub)
             }
             if let p = m.progress { ProgressView(value: p).frame(width: 150) }
+            if !m.progressNote.isEmpty { Text(m.progressNote).font(.caption).foregroundStyle(m.theme.sub).multilineTextAlignment(.center) }
             Text("Minimise").font(.caption.weight(.semibold)).foregroundStyle(m.theme.sub)
                 .frame(maxWidth: .infinity).padding(.vertical, 12)
         }
-        .padding(22).frame(minWidth: 220).glass(22)
+        .padding(22).frame(width: 260).glass(22)
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { m.busyMinimized = true }
     }

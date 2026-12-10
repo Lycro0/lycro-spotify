@@ -26,6 +26,7 @@ extension Array {
     @Published var busy: String?
     @Published var progress: Double?
     @Published var busyMinimized = false
+    @Published var progressNote = ""
     @Published var progressDone = 0
     @Published var progressTotal = 0
     @Published var artistTarget: ArtistRef?
@@ -66,11 +67,11 @@ extension Array {
             var bg = UIBackgroundTaskIdentifier.invalid
             bg = UIApplication.shared.beginBackgroundTask(withName: "lycro-work") { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
             defer { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) } }
-            busy = title; progress = nil; progressDone = 0; progressTotal = 0; busyMinimized = false
+            busy = title; progress = nil; progressDone = 0; progressTotal = 0; busyMinimized = false; progressNote = ""
             LiveProgress.shared.start(title)
             do { if let msg = try await work() { say(msg) }; buzz(true) }
             catch { errorText = error.localizedDescription; buzz(false) }
-            busy = nil; progress = nil; progressDone = 0; progressTotal = 0
+            busy = nil; progress = nil; progressDone = 0; progressTotal = 0; progressNote = ""
             LiveProgress.shared.end()
         }
     }
@@ -295,7 +296,8 @@ extension Array {
     func artistTracks(_ a: ArtistRef, everything: Bool, dedupe: Bool) async throws -> [Track] {
         setProgress(0, 0)
         let groups = everything ? "album,single,appears_on,compilation" : "album,single"
-        let albums = try await api.pageAll("/artists/\(a.id)/albums", query: ["include_groups": groups])
+        progressNote = "Finding releases…"
+        let albums = try await api.pageAll("/artists/\(a.id)/albums", query: ["include_groups": groups]) { [weak self] n, t in Task { @MainActor in self?.setProgress(n, t) } }
         let api = self.api
         var out: [Track] = []
         var done = 0
@@ -313,7 +315,9 @@ extension Array {
             }
             done += batch.count
             setProgress(done, albums.count)
+            progressNote = "\(out.count) songs collected from \(done)/\(albums.count) releases"
         }
+        progressNote = ""
         out = out.filter { $0.artistIds.contains(a.id) }.sorted { $0.releaseDate < $1.releaseDate }
         var seen = Set<String>()
         out = out.filter { t in
