@@ -109,7 +109,8 @@ struct PlaylistView: View {
                 if dirty {
                     HStack {
                         if canModify {
-                            Button { save() } label: { GlassLabel(title: "Update playlist", icon: "arrow.up.circle.fill") }
+                            Button { save() } label: { GlassLabel(title: "Update now", icon: "arrow.up.circle.fill") }
+                            Button { m.enqueue(playlist, original: original, working: working, summary: "Reorder / edit") } label: { GlassLabel(title: "Add to queue", icon: "tray.and.arrow.down") }
                         }
                         Button { newName = playlist.name + " (sorted)"; asking = true } label: { GlassLabel(title: "Save as new", icon: "plus.circle") }
                         Button { working = original; lastKey = .dateAdded } label: { GlassLabel(title: "Reset", icon: "arrow.uturn.backward") }
@@ -178,8 +179,9 @@ struct PlaylistView: View {
         do {
             let t = try await m.loadTracks(playlist)
             if playlist.isLiked { m.setAccent(from: t.first?.image) }
-            original = t; working = t; loaded = true
-            await m.enrichTracks(t)
+            if let q = m.queued(playlist) { original = q.original; working = q.working } else { original = t; working = t }
+            loaded = true
+            await m.enrichTracks(original)
         } catch { m.errorText = error.localizedDescription; loaded = true }
     }
 

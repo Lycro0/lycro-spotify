@@ -16,6 +16,7 @@ struct ContentView: View {
                     DiscoverView().tabItem { Label("Discover", systemImage: "sparkles") }.tag(1)
                     ArtistsView().tabItem { Label("Artists", systemImage: "music.mic") }.tag(2)
                     StatsView().tabItem { Label("Stats", systemImage: "chart.bar.fill") }.tag(3)
+                    QueueView().tabItem { Label("Queue", systemImage: "tray.full.fill") }.badge(m.queue.count).tag(5)
                     SettingsView().tabItem { Label("Settings", systemImage: "gearshape.fill") }.tag(4)
                 }
             }

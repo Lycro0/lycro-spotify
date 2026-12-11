@@ -25,6 +25,7 @@ extension Array {
     @Published var enrich = Enrichment()
     @Published var artistTarget: ArtistRef?
     @Published var jobs: [Job] = []
+    @Published var queue: [QueuedChange] = []
     @TaskLocal static var currentJob: UUID?
     var busy: String? { jobs.first?.title }
     var progress: Double? { jobs.first.flatMap { $0.total > 0 ? min(1, Double($0.done) / Double($0.total)) : nil } }
