@@ -22,7 +22,7 @@ extension AppModel {
     func pushQueue() {
         let items = queue
         guard !items.isEmpty else { return }
-        run("Pushing \(items.count) change\(items.count == 1 ? "" : "s")…") {
+        run("Pushing \(items.count) change\(items.count == 1 ? "" : "s")…") { [self] in
             var failed: [String] = []
             for (i, c) in items.enumerated() {
                 try Task.checkCancellation()
