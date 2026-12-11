@@ -40,7 +40,7 @@ struct Enrichment {
     var history: HistoryIndex? = nil     // from the user's Spotify data export
 }
 
-struct PlaylistInfo: Identifiable, Hashable {
+struct PlaylistInfo: Identifiable, Hashable, Codable {
     let id: String
     var name: String
     var image: String?

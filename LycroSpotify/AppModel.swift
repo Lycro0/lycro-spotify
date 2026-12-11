@@ -25,7 +25,7 @@ extension Array {
     @Published var enrich = Enrichment()
     @Published var artistTarget: ArtistRef?
     @Published var jobs: [Job] = []
-    @Published var queue: [QueuedChange] = []
+    @Published var queue: [QueuedChange] = [] { didSet { saveQueue() } }
     @TaskLocal static var currentJob: UUID?
     var busy: String? { jobs.first?.title }
     var progress: Double? { jobs.first.flatMap { $0.total > 0 ? min(1, Double($0.done) / Double($0.total)) : nil } }
@@ -45,6 +45,7 @@ extension Array {
         api.clientId = clientId
         DocPicker.shared.onLog = { [weak self] s in self?.log(s) }
         loadHistory()
+        queue = loadQueue()
         if api.tokens != nil {
             signedIn = true
             Task { await bootstrap() }

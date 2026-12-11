@@ -71,3 +71,36 @@ struct QueueView: View {
         }
     }
 }
+
+// MARK: saved to disk so the queue survives closing the app
+private struct TrackDTO: Codable {
+    var tid, uri, name: String; var artists, artistIds: [String]; var album, releaseDate: String
+    var durationMs: Int; var explicit: Bool; var addedAt: String; var image: String?; var isLocal: Bool
+    init(_ t: Track) { tid = t.tid; uri = t.uri; name = t.name; artists = t.artists; artistIds = t.artistIds; album = t.album; releaseDate = t.releaseDate; durationMs = t.durationMs; explicit = t.explicit; addedAt = t.addedAt; image = t.image; isLocal = t.isLocal }
+    var track: Track { Track(tid: tid, uri: uri, name: name, artists: artists, artistIds: artistIds, album: album, releaseDate: releaseDate, durationMs: durationMs, explicit: explicit, addedAt: addedAt, image: image, isLocal: isLocal) }
+}
+private struct QueueItemDTO: Codable { var playlist: PlaylistInfo; var original: [TrackDTO]; var working: [Int]; var summary: String }
+
+extension AppModel {
+    private var queueURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("queue.json")
+    }
+    func saveQueue() {
+        let items: [QueueItemDTO] = queue.map { c in
+            var index: [UUID: Int] = [:]
+            for (i, t) in c.original.enumerated() { index[t.id] = i }
+            return QueueItemDTO(playlist: c.playlist, original: c.original.map(TrackDTO.init), working: c.working.compactMap { index[$0.id] }, summary: c.summary)
+        }
+        if items.isEmpty { try? FileManager.default.removeItem(at: queueURL); return }
+        if let data = try? JSONEncoder().encode(items) { try? data.write(to: queueURL, options: .atomic) }
+    }
+    func loadQueue() -> [QueuedChange] {
+        guard let data = try? Data(contentsOf: queueURL), let items = try? JSONDecoder().decode([QueueItemDTO].self, from: data) else { return [] }
+        return items.map { i in
+            let orig = i.original.map { $0.track }
+            return QueuedChange(playlist: i.playlist, original: orig, working: i.working.compactMap { $0 < orig.count ? orig[$0] : nil }, summary: i.summary)
+        }
+    }
+}
