@@ -416,6 +416,7 @@ function download(name, text, type='text/csv'){ const a=document.createElement('
 // ====== Views ======
 const TABS=[['playlist','Playlist tools'],['discover','Discover'],['artists','Artists'],['stats','Stats'],['combine','Combine'],['queue','Queue'],['settings','Settings']];
 function render(){
+  saveQueue();
   $('#who').textContent = S.me ? S.me.display_name||S.me.id : '';
   const nav=$('#nav'), main=$('#main');
   if(!S.tok){ nav.innerHTML=''; main.innerHTML=''; main.appendChild(setupView()); return; }
@@ -742,6 +743,17 @@ function artistModal(a){
 }
 
 // ====== Queue ======
+// Saved in this browser (IndexedDB) so it survives closing the tab.
+let qSaved='';
+function saveQueue(){
+  const data=S.queue.map(c=>{ const ix=new Map(c.orig.map((t,i)=>[t.uid,i])); const strip=t=>{ const {_h,_hv,...r}=t; return r; };
+    return {p:c.p,summary:c.summary,orig:c.orig.map(strip),work:c.work.map(t=>ix.get(t.uid)).filter(i=>i!=null)}; });
+  const j=JSON.stringify(data); if(j===qSaved) return; qSaved=j;
+  kv(data.length?'set':'del','queue',data.length?data:undefined).catch(()=>{});
+}
+async function loadQueue(){
+  try{ const d=await kv('get','queue'); if(Array.isArray(d)) S.queue=d.map(c=>({p:c.p,summary:c.summary,orig:c.orig,work:c.work.map(i=>c.orig[i]).filter(Boolean)})); }catch{}
+}
 function viewQueue(root){
   root.innerHTML=`<div class="pad">${S.queue.length?`<div class="row"><button class="btn pri" id="qp">Confirm and push ${S.queue.length} change${S.queue.length===1?'':'s'}</button><button class="btn" id="qc">Clear queue</button></div>`+S.queue.map(c=>`<div class="card row" style="margin-bottom:8px">${c.p.img?`<img src="${esc(c.p.img)}" style="width:44px;height:44px;border-radius:8px">`:''}<div class="grow"><b>${esc(c.p.name)}</b><div class="muted">${esc(c.summary)} · ${c.work.length} songs</div></div><button class="btn" data-x="${c.p.id}">✕</button></div>`).join(''):`<div class="hero"><h1>Nothing queued</h1><p class="muted">Open a playlist, make your changes, then press “Add to queue”. Queue as many as you like and push them all here in one go.</p></div>`}</div>`;
   const pb=$('#qp',root); if(pb) pb.onclick=pushQueue; const qc=$('#qc',root); if(qc) qc.onclick=()=>{ S.queue=[]; render(); };
@@ -751,7 +763,7 @@ function pushQueue(){
   const items=S.queue.slice(); if(!items.length) return;
   task(`Pushing ${items.length} change${items.length===1?'':'s'}…`,async J=>{ const failed=[];
     for(let i=0;i<items.length;i++){ chk(J); const c=items[i]; jset(J,i,items.length,`${i+1}/${items.length} · ${c.p.name}`);
-      try{ await syncRaw(c.p,c.orig,c.work,J); S.queue=S.queue.filter(x=>x!==c); }catch(e){ if(e&&e.cancelled) throw e; failed.push(c.p.name+': '+e.message); } }
+      try{ await syncRaw(c.p,c.orig,c.work,J); S.queue=S.queue.filter(x=>x!==c); saveQueue(); }catch(e){ if(e&&e.cancelled) throw e; failed.push(c.p.name+': '+e.message); } }
     await loadPlaylists(); render();
     if(failed.length){ modal('Some changes failed',`<p>These stay in the queue:</p><p class="muted">${failed.map(esc).join('<br>')}</p>`); return null; }
     return 'All changes pushed'; });
@@ -767,6 +779,7 @@ function dupModal(p){
 // ====== Boot ======
 (async function(){
   try{ const hs=await kv('get','history'); if(hs){ H.idx=makeHistory(hs); H.json=JSON.stringify(hs); } }catch{}
+  await loadQueue();
   await handleRedirect();
   if(S.tok){ try{ await loadMe(); await loadPlaylists(); }catch(e){ toast('⚠️ '+e.message); if(/401/.test(e.message)) logout(); } }
   render();
